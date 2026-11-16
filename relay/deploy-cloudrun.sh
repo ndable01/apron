@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys the relay to Google Cloud Run in Europe: Gemini does not serve Russia, a relay in the EU does.
 # Settings and the key are read from relay/.env (ignored by git) and passed to Cloud Run as environment variables.
-# Usage: relay/deploy-cloudrun.sh [project] [region]
+# Usage: MIN_INSTANCES=0 relay/deploy-cloudrun.sh [project] [region]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT="${1:-kluch-513609}"
@@ -43,10 +43,10 @@ with open(sys.argv[2], 'w', encoding='utf-8') as f:
 PY
 
 "$GCLOUD" services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com --project "$PROJECT" --quiet
-# One warm instance keeps the first photo on stage fast; set --min-instances 0 after the pitch to stop paying for idle time.
+# Set MIN_INSTANCES=1 when the first photo needs a warm instance on stage.
 "$GCLOUD" run deploy "$SERVICE" --source "$WORK/src" --project "$PROJECT" --region "$REGION" \
   --allow-unauthenticated --env-vars-file "$WORK/env.yaml" \
-  --min-instances 1 --max-instances 3 --memory 256Mi --cpu 1 --concurrency 40 --timeout 30 --quiet
+  --min-instances "${MIN_INSTANCES:-0}" --max-instances 3 --memory 256Mi --cpu 1 --concurrency 40 --timeout 30 --quiet
 URL="$("$GCLOUD" run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format 'value(status.url)')"
 echo
 echo "Relay: $URL"

@@ -100,11 +100,9 @@
 
 `prompts/inspect-system.md` и `prompts/inspect-schema.json` меняются только по решению команды.
 
-Сейчас модель не подключена: 9 ноября relay в Google Cloud Run удалён, `CONFIG.analyzeUrl` пустой, приложение пишет «Модель не подключена» и предлагает ручную отметку.
+16 ноября восстановили анализ фото через `gemini-3.5-flash-lite` с рассуждениями `minimal`. Relay работает в Google Cloud Run (`kluch-513609`, `europe-west4`). В `CONFIG.analyzeUrl` указан проверенный адрес `/inspect`. Ключ хранится в `relay/.env` и в настройках Cloud Run. Если relay недоступен, приложение предлагает ручную отметку.
 
-Как было на питче и как вернуть: Gemini, модель `gemini-3.5-flash-lite` (самая быстрая у Google с фото и ответом по схеме), рассуждения `minimal`. Relay работал в Google Cloud Run в Нидерландах, проект `kluch-513609`, потому что Gemini API в России не работает; телефоны судей ходили только к relay. Ключ лежит только в `relay/.env` на ноутбуке (не в git).
-
-- Вернуть: `relay/deploy-cloudrun.sh` (нужен Google Cloud CLI, он стоит в `~/apron-tools/google-cloud-sdk`, вход `gcloud auth login`), затем адрес `…run.app/inspect` из вывода скрипта в `CONFIG.analyzeUrl` и пуш. Скрипт держит один тёплый экземпляр; после показа: `gcloud run services update apron-relay --min-instances 0 --region europe-west4 --project kluch-513609`.
+- Для развёртывания выполните `relay/deploy-cloudrun.sh`. Google Cloud CLI установлен в `~/apron-tools/google-cloud-sdk`. Войдите через `gcloud auth login`, если сессия истекла. Проверьте, что `CONFIG.analyzeUrl` отвечает на `POST /inspect`. По умолчанию сервис может масштабироваться до нуля. Для показа запустите скрипт с `MIN_INSTANCES=1`. После показа верните масштабирование до нуля командой `gcloud run services update apron-relay --min-instances 0 --region europe-west4 --project kluch-513609`.
 - Проверка: открыть `…run.app/health` с телефона без VPN, через мобильный интернет и через Wi-Fi площадки. Ответ `{"ok":true,"model":"gemini-3.5-flash-lite"}`.
 - Лимиты в `relay/.env`: 200 запросов в минуту с одного IP (жюри в одном Wi-Fi), 2000 в сутки. Один снимок около 0,3 цента.
 - Замер 5 ноября: ответ модели 1,5-1,8 с, весь путь до relay и обратно 1,9-2,5 с.
