@@ -59,3 +59,9 @@
 .p-card span { font-size: 12px; line-height: 16px; color: var(--muted); }
 .p-card.green strong { color: var(--good); } .p-card.yellow strong { color: var(--warn); } .p-card.red strong { color: var(--bad); }
 @media print { .no-print, .seg, .topbar button { display: none !important; } #app { max-width: none; } }
+.p-model { margin-top: 12px; padding: 12px; border-radius: 12px; background: var(--fill); font-size: 14px; line-height: 21px; display: flex; flex-direction: column; gap: 6px; }
+.p-model p { margin: 0; }
+.p-model .p-model { margin-top: 4px; }
+.p-warn { background: var(--warn-bg); }
+.p-bad { background: var(--bad-bg); color: var(--bad); }
+.p-bad .text-link { color: var(--text); font-size: 13px; text-align: left; }

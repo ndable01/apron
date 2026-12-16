@@ -121,8 +121,9 @@
     var complete = done.length >= s.plan.length && cut >= SAMPLE.slice;
 
     // Uncertainty: chance that the batch defect share is above the red line, from tuber counts.
-    var k = defectCount + (sl.defect || 0), n = tubers + cut, above = null;
-    if (n > 0 && Core && Core.risk) above = Core.risk(Math.min(k, n), n, profile.lights.defect.yellow);
+    // The share is by mass, so the count of "bad" tubers is taken from that share, not from the tally.
+    var n = tubers + cut, above = null;
+    if (n > 0 && shares && Core && Core.risk) above = Core.risk(Math.min(n, Math.round(shares.defect / 100 * n)), n, profile.lights.defect.yellow);
 
     var reason = null;
     if (light && shares) {

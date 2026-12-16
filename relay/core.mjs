@@ -129,6 +129,28 @@ export function parseRequest(body) {
   };
 }
 
+// Potato: one photo of a tray (outside) or of cut tubers (slice) for one sampling point.
+const POTATO_MODES = ['tray', 'slice', 'close'];
+export function parsePotatoRequest(body) {
+  const fail = why => { const e = new Error(why); e.status = 400; throw e; };
+  const object = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (!object(body)) fail('Нужен JSON');
+  const { image, mode, expected_pallet, tubers, caliber_mm, profile } = body;
+  if (typeof image !== 'string' || image.length > MAX_IMAGE || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) fail('Нужно фото JPEG в data URL');
+  if (!POTATO_MODES.includes(mode)) fail('mode: tray, slice или close');
+  if (!(expected_pallet === null || (Number.isInteger(expected_pallet) && expected_pallet > 0 && expected_pallet < 10000))) fail('Неверный номер паллеты');
+  if (!Number.isInteger(tubers) || tubers < 1 || tubers > 200) fail('Неверное число клубней');
+  if (!Array.isArray(caliber_mm) || caliber_mm.length !== 2 || !caliber_mm.every(x => Number.isFinite(x) && x > 0 && x < 200)) fail('Неверный калибр');
+  if (typeof profile !== 'string' || !profile.trim() || profile.length > 100) fail('Неверный профиль');
+  return { image, payload: { mode, expected_pallet, tubers, caliber_mm, profile } };
+}
+export function checkPotato(r) {
+  if (r.standard + r.nonstd + r.defect !== r.tubers_visible) throw new Error('result: standard + nonstd + defect должно равняться tubers_visible');
+  if (r.offsize > r.tubers_visible) throw new Error('result.offsize: больше, чем клубней');
+  if (!r.photo_ok && !r.photo_issue) throw new Error('result.photo_issue: нужен, если photo_ok false');
+  return r;
+}
+
 // Provider adapters: build the HTTP request and pull the JSON text out of the response.
 const ADAPTERS = {
   anthropic: {
@@ -197,7 +219,7 @@ const ADAPTERS = {
   }
 };
 
-async function callModel(cfg, system, schema, payload, image, fetchImpl, deadline) {
+async function callModel(cfg, system, schema, payload, image, fetchImpl, deadline, semantics = checkSemantics) {
   const adapter = ADAPTERS[cfg.provider];
   const req = adapter.request(cfg, system, schema, payload, image);
   const ctrl = new AbortController();
@@ -210,7 +232,7 @@ async function callModel(cfg, system, schema, payload, image, fetchImpl, deadlin
     let parsed;
     try { parsed = JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }
     catch { throw Object.assign(new Error('Модель вернула не JSON'), { retry: true }); }
-    try { return checkSemantics(validate(sanitize(parsed, schema), schema)); }
+    try { return semantics(validate(sanitize(parsed, schema), schema)); }
     catch (e) { throw Object.assign(new Error('Ответ не по схеме: ' + e.message), { retry: true }); }
   } catch (e) {
     if (e.name === 'AbortError') throw Object.assign(new Error('Модель не ответила за ' + cfg.timeoutMs + ' мс'), { retry: false, timeout: true });
@@ -218,7 +240,7 @@ async function callModel(cfg, system, schema, payload, image, fetchImpl, deadlin
   } finally { clearTimeout(timer); }
 }
 
-export function createRelay({ env, system, schema, fetchImpl = fetch, now = () => Date.now(), log = console }) {
+export function createRelay({ env, system, schema, potato = null, fetchImpl = fetch, now = () => Date.now(), log = console }) {
   const cfg = readConfig(env);
   const problem = configProblem(cfg);
   const perIp = new Map();
@@ -252,7 +274,10 @@ export function createRelay({ env, system, schema, fetchImpl = fetch, now = () =
       if (origin && !allowed) return json(403, { ok: false, error: 'Адрес страницы не разрешён' }, origin);
       return problem ? json(503, { ok: false, error: 'not_configured', model: null }, origin) : json(200, { ok: true, model: cfg.model }, origin);
     }
-    if (url.pathname !== '/inspect' || request.method !== 'POST') return json(404, { ok: false, error: 'Нет такого адреса' }, origin);
+    // Each route: its own prompt, schema, request check and answer check. Potato is served only when its prompt is bundled.
+    const route = url.pathname === '/inspect' ? { system, schema, parse: parseRequest, semantics: checkSemantics }
+      : url.pathname === '/inspect-potato' && potato ? { system: potato.system, schema: potato.schema, parse: parsePotatoRequest, semantics: checkPotato } : null;
+    if (!route || request.method !== 'POST') return json(404, { ok: false, error: 'Нет такого адреса' }, origin);
     if (!allowed) return json(403, { ok: false, error: 'Адрес страницы не разрешён' }, origin);
     if (problem) { log.warn('relay not configured: ' + problem); return json(503, { ok: false, error: 'not_configured' }, origin); }
     const length = Number(request.headers.get('content-length') || 0);
@@ -261,7 +286,7 @@ export function createRelay({ env, system, schema, fetchImpl = fetch, now = () =
     try {
       const raw = await request.text();
       if (raw.length > MAX_IMAGE + 20_000) return json(413, { ok: false, error: 'Фото слишком большое' }, origin);
-      input = parseRequest(JSON.parse(raw));
+      input = route.parse(JSON.parse(raw));
     } catch (e) { return json(400, { ok: false, error: e.status ? e.message : 'Нужен JSON' }, origin); }
     const busy = limited(ip);
     if (busy) return json(429, { ok: false, error: busy }, origin);
@@ -269,7 +294,7 @@ export function createRelay({ env, system, schema, fetchImpl = fetch, now = () =
     const started = now(), deadline = Date.now() + cfg.timeoutMs;
     for (let attempt = 1; ; attempt++) {
       try {
-        const result = await callModel(cfg, system, schema, input.payload, input.image, fetchImpl, deadline);
+        const result = await callModel(cfg, route.system, route.schema, input.payload, input.image, fetchImpl, deadline, route.semantics);
         return json(200, { ok: true, result, model: cfg.model, ms: now() - started }, origin);
       } catch (e) {
         log.warn('inspect attempt ' + attempt + ': ' + e.message + (e.detail ? ' (' + String(e.detail).slice(0, 200) + ')' : ''));

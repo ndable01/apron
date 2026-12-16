@@ -5,14 +5,22 @@
   var Calc = window.PotatoCalc;
   var KEY = 'apron-potato-v1';
   var app = document.getElementById('app');
-  var S = load();
+  var PARAMS = new URLSearchParams(location.search);
+  var ROOM_RE = /^apron-[a-z0-9]{6,20}$/;
+  var RC_ROOM = PARAMS.get('role') === 'rc' && ROOM_RE.test(PARAMS.get('room') || '') ? PARAMS.get('room') : null;
+  var S = RC_ROOM ? null : load();
   var draft = null;
+  // The same relay as for tomatoes, potato route. Until it answers, the supplier marks everything by hand.
+  var MODEL_URL = window.ApronCore ? window.ApronCore.CONFIG.analyzeUrl.replace(/\/inspect$/, '/inspect-potato') : null;
+  var MODEL_TIMEOUT = 30000;
 
   function load() {
     try { var s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1 && s.batch && Array.isArray(s.plan)) return s; } catch (e) { /* Private mode or broken data: start over. */ }
     return null;
   }
   function save() {
+    if (RC_ROOM) return;
+    schedulePublish();
     if (!S) { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } return; }
     try { localStorage.setItem(KEY, JSON.stringify(S)); }
     catch (e) {
@@ -100,7 +108,7 @@
       stepRow(2, 'Срез', 'Не меньше ' + Calc.SAMPLE.slice + ' клубней, не раньше чем через 4 часа после сортировки', 'Разрезано ' + (sl.cut || 0) + ' из ' + Calc.SAMPLE.slice + (sinceSort !== null ? '. После сортировки прошло ' + fmt(sinceSort, 0) + ' ч' : ''), (sl.cut || 0) >= Calc.SAMPLE.slice, 'slice') +
       stepRow(3, 'Погрузка', 'Температура клубней щупом и признаки карантина', b.tempC !== null && b.tempC !== undefined ? 'Клубни ' + fmt(b.tempC) + ' °C' : 'Не измерено', b.tempC !== null && b.tempC !== undefined, 'load') +
       stepRow(4, 'Отчёт для РЦ', 'Светофор, доли по массе и тепловая карта', S.decision ? 'Решение РЦ: ' + esc(S.decision) : 'Ждёт решения РЦ', !!S.decision, 'rc') +
-      '</div>' + heatCard(r) +
+      '</div>' + shareCard() + heatCard(r) +
       '<div class="actions mt18 no-print"><button class="btn-text muted" type="button" data-act="reset">Начать новую партию</button></div></section>';
   }
 
@@ -143,10 +151,10 @@
     var x = S.plan.find(function (p) { return p.n === n; });
     if (!x) return screenPlan();
     var pt = S.points[n] || { tubers: 25, types: [] };
-    draft = draft && draft.key === 'point-' + n ? draft : { key: 'point-' + n, photo: pt.photo || null, types: (pt.types || []).slice() };
+    draft = draft && draft.key === 'point-' + n ? draft : { key: 'point-' + n, mode: 'tray', expected: x.p, tubers: pt.tubers || 25, photo: pt.photo || null, types: (pt.types || []).slice(), model: pt.model || null, labelPallet: pt.labelPallet || null };
     return '<section class="screen">' + topbar('plan', 'Точка ' + n + ' из ' + S.plan.length) +
       '<header class="head"><h1 class="title">Паллета ' + x.p + ', ' + x.level + '</h1><p class="sub">Возьмите 25 клубней из сеток этого места, с глубины не меньше 15 см. Помойте, разложите на лотке в один слой, рядом положите линейку и карточку с номером паллеты. Снимите сверху, переверните клубни и снимите ещё раз.</p></header>' +
-      '<section class="card">' + photoBlock(draft.photo, 'Лоток точки ' + n) + '<p class="small muted mt18">Номер паллеты на фото сверит модель, когда её подключим. Сейчас фото уходит в отчёт для РЦ как доказательство.</p></section>' +
+      '<section class="card">' + photoBlock(draft.photo, 'Лоток точки ' + n) + '<div id="model-box">' + modelBox() + '</div></section>' +
       '<form class="edit-form mt18" id="point-form" novalidate><fieldset><legend>Вес на весах</legend><p class="field-help">Взвесьте весь лоток, затем отдельно кучки по классам. Доли считаются по массе.</p><div class="form-grid">' +
       field('Весь лоток, кг', 'kg', pt.kg, 'number', ' step="0.01" min="0" inputmode="decimal"') + field('Клубней на лотке', 'tubers', pt.tubers || 25, 'number', ' min="1" inputmode="numeric"') +
       field('Брак, кг', 'defectKg', pt.defectKg || '', 'number', ' step="0.01" min="0" inputmode="decimal"') + field('Брак, штук', 'defectCount', pt.defectCount || '', 'number', ' min="0" inputmode="numeric"') +
@@ -163,7 +171,8 @@
     var bad = Object.keys(pt).some(function (k) { return Number.isNaN(pt[k]); });
     var err = bad ? 'Проверьте числа' : !(pt.kg > 0) ? 'Укажите вес лотка' : pt.defectKg + pt.nonstdKg + pt.offsizeKg > pt.kg + 1e-9 ? 'Кучки по классам весят больше всего лотка' : pt.defectCount + pt.nonstdCount > pt.tubers ? 'Отмечено больше клубней, чем на лотке' : null;
     if (err) { var e = document.getElementById('form-error'); e.textContent = err; e.hidden = false; return; }
-    pt.tubers = Math.round(pt.tubers) || 25; pt.types = draft.types.slice(); pt.photo = draft.photo; pt.manual = true; pt.ts = Date.now();
+    pt.tubers = Math.round(pt.tubers) || 25; pt.types = draft.types.slice(); pt.photo = draft.photo; pt.ts = Date.now();
+    pt.model = draft.model; pt.manual = !draft.model; pt.labelPallet = draft.labelPallet || null;
     S.points[n] = pt; S.decision = null; draft = null; save();
     var next = S.plan.find(function (p) { return !Calc.pointDone(S.points[p.n]); });
     toast('Точка ' + n + ' сохранена'); go(next ? 'point-' + next.n : 'home');
@@ -171,12 +180,12 @@
 
   function screenSlice() {
     var sl = S.slice, b = S.batch;
-    draft = draft && draft.key === 'slice' ? draft : { key: 'slice', photo: sl.photo || null, types: (sl.types || []).slice() };
+    draft = draft && draft.key === 'slice' ? draft : { key: 'slice', mode: 'slice', expected: null, tubers: sl.cut || Calc.SAMPLE.slice, photo: sl.photo || null, types: (sl.types || []).slice(), model: sl.model || null };
     var since = b.sortedAt ? (Date.now() - Date.parse(b.sortedAt)) / 3600000 : null;
     var wait = since !== null && since < 4 ? '<p class="p-flag">После сортировки прошло ' + fmt(since) + ' ч. Синяки проявляются за 4–24 часа: лучше подождать, иначе в отчёте будет пометка.</p>' : '';
     return '<section class="screen">' + topbar('home', S.batch.code) +
       '<header class="head"><h1 class="title">Срез</h1><p class="sub">Снаружи синяки и гнили часто не видны. Возьмите из пробы не меньше 50 клубней, разрежьте вдоль через центр и положите обе половинки срезом вверх, рядом линейку. Снимайте в первые 2–3 минуты, пока срез не потемнел.</p></header>' + wait +
-      '<section class="card">' + photoBlock(draft.photo, 'Срезы клубней') + '</section>' +
+      '<section class="card">' + photoBlock(draft.photo, 'Срезы клубней') + '<div id="model-box">' + modelBox() + '</div></section>' +
       '<form class="edit-form mt18" id="slice-form" novalidate><fieldset><legend>Результат</legend><div class="form-grid">' +
       field('Разрезано клубней', 'cut', sl.cut || '', 'number', ' min="0" inputmode="numeric"') + field('Брак внутри, штук', 'defect', sl.defect || '', 'number', ' min="0" inputmode="numeric"') +
       field('Нестандарт внутри, штук', 'nonstd', sl.nonstd || '', 'number', ' min="0" inputmode="numeric"') +
@@ -188,7 +197,7 @@
     var d = new FormData(form), cut = numIn(d, 'cut'), defect = numIn(d, 'defect'), nonstd = numIn(d, 'nonstd');
     var err = [cut, defect, nonstd].some(Number.isNaN) ? 'Проверьте числа' : defect + nonstd > cut ? 'Отмечено больше клубней, чем разрезано' : null;
     if (err) { var e = document.getElementById('form-error'); e.textContent = err; e.hidden = false; return; }
-    S.slice = { cut: Math.round(cut), defect: Math.round(defect), nonstd: Math.round(nonstd), types: draft.types.slice(), photo: draft.photo, cutAt: S.slice.cutAt && S.slice.cut === Math.round(cut) ? S.slice.cutAt : new Date().toISOString() };
+    S.slice = { cut: Math.round(cut), defect: Math.round(defect), nonstd: Math.round(nonstd), types: draft.types.slice(), photo: draft.photo, model: draft.model, cutAt: S.slice.cutAt && S.slice.cut === Math.round(cut) ? S.slice.cutAt : new Date().toISOString() };
     S.decision = null; draft = null; save(); toast('Срез сохранён'); go('home');
   }
 
@@ -217,10 +226,11 @@
       return '<tr><td>' + (l ? '<span class="p-dot ' + l + '"></span>' : '') + x[1] + '<br><span class="small muted">' + how + '</span></td><td class="v">' + (v === null ? '—' : pct(v)) + '</td><td>' + lim + '<span class="p-tag">' + SRC[rule.source] + '</span></td></tr>';
     }).join('');
     var flags = r.flags.map(function (f) { return '<p class="p-flag' + (f.red ? ' red' : '') + '">' + esc(f.text) + '</p>'; }).join('');
-    var photos = S.plan.filter(function (x) { return S.points[x.n] && S.points[x.n].photo; }).slice(0, 4).map(function (x) { return '<img class="p-photo" src="' + S.points[x.n].photo + '" alt="Лоток, точка ' + x.n + '">'; }).join('') + (S.slice.photo ? '<img class="p-photo" src="' + S.slice.photo + '" alt="Срезы клубней">' : '');
+    var pic = function (o) { return o && (o.photo || o.photoUrl) || null; };
+    var photos = S.plan.filter(function (x) { return pic(S.points[x.n]); }).slice(0, 4).map(function (x) { return '<img class="p-photo" src="' + esc(pic(S.points[x.n])) + '" alt="Лоток, точка ' + x.n + '">'; }).join('') + (pic(S.slice) ? '<img class="p-photo" src="' + esc(pic(S.slice)) + '" alt="Срезы клубней">' : '');
     var decisions = ['Принять', 'Перебрать', 'Заменить паллеты', 'Не везти'];
     var above = r.above === null ? '' : '<p class="small muted mt18">Вероятность, что брака в партии больше ' + fmt(prof.lights.defect.yellow, 0) + ' %: <b>' + fmt(r.above * 100, 0) + ' %</b>. Считается по ' + (r.tubers + r.cut) + ' клубням: чем больше проба, тем точнее.</p>';
-    return '<section class="screen">' + topbar(null, esc(b.rc || 'РЦ')) + seg('rc') +
+    return '<section class="screen">' + topbar(null, esc(b.rc || 'РЦ')) + (RC_ROOM ? '<p class="small muted">' + esc(syncLine()) + '</p>' : seg('rc')) +
       '<header class="head"><h1 class="title">Отчёт до выезда машины</h1><p class="sub">' + esc(b.variety || 'Картофель') + ', ' + fmt(b.massT, 0) + ' т, ' + esc(b.supplier) + '. Партия ' + esc(b.code) + '. ' + (b.source === 'storage' ? 'Из хранилища' : 'С поля') + '. ' + esc(b.truck || '') + '</p></header>' +
       lightCard(r) +
       '<section class="card"><div class="card-head"><h2 class="h2">Доли по массе пробы</h2><span class="small muted">' + fmt(r.kg) + ' кг, ' + r.tubers + ' клубней</span></div><table class="p-table"><thead><tr><th>Показатель</th><th>Факт</th><th>Порог ' + esc(prof.name) + '</th></tr></thead><tbody>' + rows + '</tbody></table>' +
@@ -234,8 +244,149 @@
       '<button class="btn-text mt18" type="button" data-act="print">Скачать отчёт PDF</button></section></section>';
   }
 
+  // ---------- Model ----------
+  function modelBox() {
+    if (!draft) return '';
+    if (draft.busy) return '<p class="p-model">Модель смотрит фото…</p>';
+    if (draft.modelError) return '<p class="p-model">' + esc(draft.modelError) + ' Отметьте клубни вручную.</p>';
+    var m = draft.model;
+    if (!m) return '<p class="small muted mt18">' + (MODEL_URL ? 'После снимка модель подскажет, сколько клубней с браком и нестандартом, и сверит номер паллеты на карточке. Цифры вы проверяете сами.' : 'Модель не подключена: отметьте клубни вручную.') + '</p>';
+    if (!m.photo_ok) return '<p class="p-model p-warn"><b>Переснимите.</b> ' + esc(m.photo_issue || '') + '</p>';
+    var q = m.quarantine, quar = [q.moth && 'похоже на моль', q.bacterial_rot && 'похоже на бактериальную гниль', q.frozen && 'похоже на подмороженные клубни'].filter(Boolean);
+    var label = '';
+    if (draft.mode === 'tray') {
+      if (draft.labelPallet && draft.labelPallet !== draft.expected) label = '<p class="p-model p-bad"><b>На карточке паллета ' + draft.labelPallet + ', а по плану ' + draft.expected + '.</b> Точка не будет засчитана. Возьмите пробу с паллеты ' + draft.expected + '. <button class="text-link" type="button" data-act="label-ok">Модель ошиблась, номер верный</button></p>';
+      else if (m.pallet_label === draft.expected) label = '<p class="small s-low">Номер паллеты на карточке совпал с планом: ' + draft.expected + '.</p>';
+      else label = '<p class="small muted">Номер паллеты на фото не прочитан: положите карточку цифрами к камере.</p>';
+    }
+    return '<div class="p-model"><b>Подсказка модели</b> <span class="small muted">уверенность ' + Math.round(m.confidence * 100) + ' %</span>' +
+      '<p class="small">Видно клубней: ' + m.tubers_visible + '. Брак: ' + m.defect + ', нестандарт: ' + m.nonstd + (m.offsize ? ', вне калибра: ' + m.offsize : '') + '.</p>' +
+      '<p class="small">' + esc(m.explanation) + '</p>' + label +
+      (quar.length ? '<p class="p-model p-bad">' + esc(quar.join(', ')) + '. Проверьте клубни и отметьте на экране «Погрузка».</p>' : '') +
+      '<p class="small muted">Штуки и виды дефектов модель вписала в форму ниже. Проверьте их и взвесьте кучки: доли считаются по массе.</p></div>';
+  }
+  function refreshModelBox() { var b = document.getElementById('model-box'); if (b) b.innerHTML = modelBox(); }
+  function fillFromModel(m) {
+    var f = document.getElementById(draft.mode === 'tray' ? 'point-form' : 'slice-form');
+    if (!f || !m.photo_ok) return;
+    var set = function (name, v) { if (f[name] && !f[name].value) f[name].value = v ? String(v) : ''; };
+    if (draft.mode === 'tray') { set('defectCount', m.defect); set('nonstdCount', m.nonstd); }
+    else { set('defect', m.defect); set('nonstd', m.nonstd); }
+    m.defects.forEach(function (d) {
+      if (draft.types.indexOf(d.type) >= 0) return;
+      var chip = f.querySelector('[data-chip="' + d.type.replace(/"/g, '') + '"]');
+      if (chip) { draft.types.push(d.type); chip.setAttribute('aria-pressed', 'true'); }
+    });
+  }
+  async function askModel() {
+    if (!MODEL_URL || !draft || !draft.photo) return;
+    var mine = draft, prof = Calc.PROFILES[S.batch.profile];
+    mine.busy = true; mine.modelError = null; refreshModelBox();
+    var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, MODEL_TIMEOUT);
+    try {
+      var res = await fetch(MODEL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal, body: JSON.stringify({
+        image: mine.photo, mode: mine.mode, expected_pallet: mine.expected, tubers: Math.max(1, Math.min(200, mine.tubers || 25)),
+        caliber_mm: prof.caliber[S.batch.shape], profile: prof.name }) });
+      var out = await res.json().catch(function () { return null; });
+      if (!res.ok || !out || !out.ok) throw new Error(out && out.error === 'timeout' ? 'Модель не успела ответить.' : 'Модель недоступна.');
+      mine.model = out.result;
+      mine.labelPallet = mine.mode === 'tray' && out.result.pallet_label && out.result.pallet_label !== mine.expected ? out.result.pallet_label : null;
+    } catch (e) {
+      mine.model = null; mine.modelError = e.name === 'AbortError' ? 'Модель не успела ответить.' : e.message === 'Failed to fetch' ? 'Нет связи с моделью.' : e.message;
+    } finally { clearTimeout(timer); mine.busy = false; }
+    if (draft === mine) { refreshModelBox(); if (mine.model) fillFromModel(mine.model); }
+  }
+
+  // ---------- Sync with the distribution centre: one ntfy topic per batch ----------
+  // The supplier publishes a snapshot without photos (photos go as ntfy attachments), the RC sends back its decision.
+  var NTFY = 'https://ntfy.sh', syncState = 'off', lastId = null, pubTimer = null, uploading = {};
+  function newRoom() { var c = 'abcdefghjkmnpqrstuvwxyz23456789', r = 'apron-'; for (var i = 0; i < 10; i++) r += c[Math.floor(Math.random() * c.length)]; return r; }
+  function room() { return RC_ROOM || (S && S.room) || null; }
+  function rcLink() { return location.origin + location.pathname + '?role=rc&room=' + encodeURIComponent(S.room); }
+  function syncLine() { return syncState === 'online' ? 'На связи с ' + (RC_ROOM ? 'поставщиком' : 'РЦ') : syncState === 'offline' ? 'Нет связи, повторяем' : 'Подключаемся…'; }
+  function shareCard() {
+    if (!S.room) return '<section class="card no-print"><h2 class="h2">Отправить в РЦ</h2><p class="small muted">РЦ увидит отчёт на своём устройстве и пришлёт решение сюда. Данные идут через открытый сервис ntfy.sh: в них нет ничего, кроме этой партии.</p><button class="btn-line mt18" type="button" data-act="share">Создать ссылку для РЦ</button></section>';
+    return '<section class="card no-print"><div class="card-head"><h2 class="h2">Ссылка для РЦ</h2><span class="small muted">' + esc(syncLine()) + '</span></div><p class="small" style="overflow-wrap:anywhere">' + esc(rcLink()) + '</p><button class="btn-line mt18" type="button" data-act="copy-link">Скопировать ссылку</button>' + (S.decision ? '<p class="small mt18">Решение РЦ: <b>' + esc(S.decision) + '</b></p>' : '') + '</section>';
+  }
+  async function post(obj) {
+    try { var res = await fetch(NTFY + '/' + room(), { method: 'POST', body: JSON.stringify(obj) }); syncState = res.ok ? 'online' : 'offline'; return res.ok; }
+    catch (e) { syncState = 'offline'; return false; }
+  }
+  function slim(o) {
+    if (!o) return o;
+    var out = {}; Object.keys(o).forEach(function (k) { if (k !== 'photo' && k !== 'model') out[k] = o[k]; });
+    if (o.model) out.model = { c: o.model.confidence, d: o.model.defect, n: o.model.nonstd };
+    return out;
+  }
+  function snapshot() {
+    var pts = {}; Object.keys(S.points).forEach(function (k) { pts[k] = slim(S.points[k]); });
+    return { t: 'snap', ts: Date.now(), s: { v: 1, batch: S.batch, plan: S.plan, points: pts, slice: slim(S.slice), flags: S.flags, decision: S.decision } };
+  }
+  async function uploadPhoto(o, name) {
+    if (!o || !o.photo || o.photoUrl || uploading[name]) return false;
+    uploading[name] = true;
+    try {
+      var blob = await (await fetch(o.photo)).blob();
+      var res = await fetch(NTFY + '/' + room() + '?filename=' + encodeURIComponent(name + '.jpg'), { method: 'PUT', body: blob });
+      var body = res.ok ? await res.json() : null, url = body && body.attachment && body.attachment.url;
+      if (url && url.indexOf(NTFY + '/') === 0) { o.photoUrl = url; return true; }
+    } catch (e) { /* The report goes without this photo. */ }
+    finally { uploading[name] = false; }
+    return false;
+  }
+  function schedulePublish() {
+    if (!S || !S.room) return;
+    clearTimeout(pubTimer);
+    pubTimer = setTimeout(async function () {
+      var changed = false;
+      for (var i = 0; i < S.plan.length; i++) changed = (await uploadPhoto(S.points[S.plan[i].n], 'tochka-' + S.plan[i].n)) || changed;
+      changed = (await uploadPhoto(S.slice, 'srez')) || changed;
+      if (changed) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* Numbers are already saved. */ } }
+      await post(snapshot());
+      refreshShare();
+    }, 800);
+  }
+  function refreshShare() { if (!RC_ROOM && location.hash.slice(1) === 'home' || (!RC_ROOM && !location.hash)) render(); }
+  async function readSnap(m) {
+    if (m.message) { try { return JSON.parse(m.message); } catch (e) { /* Big snapshots arrive as an attachment. */ } }
+    if (m.attachment && m.attachment.url && m.attachment.url.indexOf(NTFY + '/') === 0) { try { return await (await fetch(m.attachment.url)).json(); } catch (e) { return null; } }
+    return null;
+  }
+  function validSnap(x) { return x && x.t === 'snap' && x.s && x.s.v === 1 && x.s.batch && Array.isArray(x.s.plan) && x.s.plan.length <= 60 && x.s.points && typeof x.s.points === 'object' && x.s.slice && x.s.flags && Calc.PROFILES[x.s.batch.profile]; }
+  async function poll() {
+    if (!room()) return;
+    try {
+      var res = await fetch(NTFY + '/' + room() + '/json?poll=1&since=' + (lastId || '12h'), { cache: 'no-store' });
+      if (!res.ok) throw new Error('poll');
+      var lines = (await res.text()).split('\n').filter(Boolean), dirty = false;
+      for (var i = 0; i < lines.length; i++) {
+        var m; try { m = JSON.parse(lines[i]); } catch (e) { continue; }
+        if (m.event !== 'message') continue;
+        lastId = m.id;
+        if (RC_ROOM) {
+          if (m.attachment && /^(tochka|srez)/.test(m.attachment.name || '')) continue;
+          var x = await readSnap(m);
+          if (validSnap(x)) { var mine = S && S.decision; S = x.s; if (mine && !S.decision) S.decision = mine; dirty = true; }
+          else if (x && x.t === 'decision' && S) { S.decision = String(x.d).slice(0, 40); dirty = true; }
+        } else if (S) {
+          var y = null; try { y = JSON.parse(m.message); } catch (e) { /* Not a decision. */ }
+          if (y && y.t === 'decision' && typeof y.d === 'string' && S.decision !== y.d.slice(0, 40)) { S.decision = y.d.slice(0, 40); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } dirty = true; toast('РЦ решил: ' + S.decision); }
+        }
+      }
+      var was = syncState; syncState = 'online';
+      // The supplier may be typing on a form: redraw only the overview screens.
+      if (dirty || was !== 'online') { if (RC_ROOM || ['', 'home', 'rc'].indexOf(location.hash.slice(1)) >= 0) render(); }
+    } catch (e) { if (syncState !== 'offline') { syncState = 'offline'; if (RC_ROOM) render(); } }
+  }
+  setInterval(poll, 4000);
+  if (room()) { poll(); if (!RC_ROOM) schedulePublish(); }
+
   // ---------- Router and events ----------
   function render() {
+    if (RC_ROOM) {
+      app.innerHTML = S ? screenRC() : '<section class="screen">' + topbar(null, 'РЦ') + '<header class="head"><h1 class="title">Ждём поставщика</h1><p class="sub">Отчёт появится здесь, как только поставщик сохранит данные партии. Страницу можно не обновлять.</p><p class="small muted">' + esc(syncLine()) + '</p></header></section>';
+      return;
+    }
     var route = location.hash.slice(1) || (S ? 'home' : 'start');
     if (!S && route !== 'form') route = 'start';
     var m = route.match(/^point-(\d+)$/);
@@ -259,11 +410,19 @@
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
     if (t.dataset.chip) { var on = t.getAttribute('aria-pressed') !== 'true'; t.setAttribute('aria-pressed', String(on)); var list = draft.types, i = list.indexOf(t.dataset.chip); if (on && i < 0) list.push(t.dataset.chip); if (!on && i >= 0) list.splice(i, 1); return; }
-    if (t.dataset.decide) { S.decision = t.dataset.decide; save(); render(); toast('Решение РЦ: ' + S.decision); return; }
+    if (t.dataset.decide) {
+      S.decision = t.dataset.decide;
+      if (RC_ROOM) { post({ t: 'decision', d: S.decision, ts: Date.now() }).then(function (ok) { toast(ok ? 'Решение отправлено поставщику' : 'Нет связи: решение не отправлено'); }); }
+      else { save(); toast('Решение РЦ: ' + S.decision); }
+      render(); return;
+    }
     var act = t.dataset.act;
     if (act === 'example') { S = Calc.example(); save(); go('home'); }
+    if (act === 'share') { S.room = S.room || newRoom(); save(); render(); }
+    if (act === 'copy-link') { navigator.clipboard.writeText(rcLink()).then(function () { toast('Ссылка для РЦ скопирована'); }, function () { toast('Скопируйте ссылку вручную'); }); }
     if (act === 'reset' && confirm('Удалить эту партию и все её точки с этого устройства?')) { S = null; save(); go('start'); }
     if (act === 'print') window.print();
+    if (act === 'label-ok') { draft.labelPallet = null; refreshModelBox(); }
   });
   app.addEventListener('change', async function (e) {
     if (!e.target.matches('[data-photo]') || !e.target.files[0]) return;
@@ -273,6 +432,7 @@
       var old = app.querySelector('.p-photo'), img = document.createElement('img');
       img.className = 'p-photo'; img.src = draft.photo; img.alt = 'Снимок пробы'; old.replaceWith(img);
       e.target.parentNode.firstChild.textContent = 'Переснять';
+      draft.model = null; draft.labelPallet = null; askModel();
     }
     catch (err) { toast('Не удалось прочитать фото'); }
   });
@@ -284,6 +444,7 @@
     if (id === 'slice-form') submitSlice(e.target);
     if (id === 'load-form') submitLoad(e.target);
   });
+  app.addEventListener('input', function (e) { if (draft && e.target.name === (draft.mode === 'slice' ? 'cut' : 'tubers')) draft.tubers = Number(e.target.value) || draft.tubers; });
   window.addEventListener('hashchange', render);
   render();
 })();

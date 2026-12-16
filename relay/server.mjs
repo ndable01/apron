@@ -8,7 +8,11 @@ import { createRelay, readConfig, configProblem } from './core.mjs';
 const root = new URL('../prompts/', import.meta.url);
 const system = readFileSync(fileURLToPath(new URL('inspect-system.md', root)), 'utf8');
 const schema = JSON.parse(readFileSync(fileURLToPath(new URL('inspect-schema.json', root)), 'utf8'));
-const handle = createRelay({ env: process.env, system, schema });
+const potato = {
+  system: readFileSync(fileURLToPath(new URL('potato-system.md', root)), 'utf8'),
+  schema: JSON.parse(readFileSync(fileURLToPath(new URL('potato-schema.json', root)), 'utf8'))
+};
+const handle = createRelay({ env: process.env, system, schema, potato });
 const port = Number(process.env.PORT) || 8787;
 const host = process.env.HOST || '0.0.0.0';
 const trustProxy = process.env.TRUST_PROXY === '1';

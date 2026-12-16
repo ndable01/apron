@@ -13,7 +13,7 @@ GCLOUD="${GCLOUD:-$(command -v gcloud || echo "$HOME/apron-tools/google-cloud-sd
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/src/relay" "$WORK/src/prompts"
 cp relay/core.mjs relay/server.mjs "$WORK/src/relay/"
-cp prompts/inspect-system.md prompts/inspect-schema.json "$WORK/src/prompts/"
+cp prompts/inspect-system.md prompts/inspect-schema.json prompts/potato-system.md prompts/potato-schema.json "$WORK/src/prompts/"
 cat > "$WORK/src/Dockerfile" <<'DOCKER'
 FROM node:22-slim
 WORKDIR /app

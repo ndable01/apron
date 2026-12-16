@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Apron: ответ модели по фото лотка или среза картофеля",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["photo_ok", "photo_issue", "pallet_label", "tubers_visible", "standard", "nonstd", "defect", "offsize", "defects", "quarantine", "confidence", "explanation"],
+  "properties": {
+    "photo_ok": { "type": "boolean" },
+    "photo_issue": { "type": ["string", "null"], "maxLength": 120 },
+    "pallet_label": { "type": ["integer", "null"], "minimum": 0, "maximum": 9999 },
+    "tubers_visible": { "type": "integer", "minimum": 0, "maximum": 200 },
+    "standard": { "type": "integer", "minimum": 0, "maximum": 200 },
+    "nonstd": { "type": "integer", "minimum": 0, "maximum": 200 },
+    "defect": { "type": "integer", "minimum": 0, "maximum": 200 },
+    "offsize": { "type": "integer", "minimum": 0, "maximum": 200 },
+    "defects": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "count"],
+        "properties": {
+          "type": { "type": "string", "enum": ["парша", "гниль", "позеленение", "механика", "ростки", "проволочник", "вмятины", "увядание", "синяк, пятно", "пустота", "сухая гниль", "чёрное сердечко", "стекловидность", "другое"] },
+          "count": { "type": "integer", "minimum": 1, "maximum": 200 }
+        }
+      }
+    },
+    "quarantine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["moth", "bacterial_rot", "frozen"],
+      "properties": {
+        "moth": { "type": "boolean" },
+        "bacterial_rot": { "type": "boolean" },
+        "frozen": { "type": "boolean" }
+      }
+    },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "explanation": { "type": "string", "maxLength": 240 }
+  }
+}

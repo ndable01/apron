@@ -188,3 +188,23 @@ test('schema helpers keep enums and nullability', () => {
   assert.deepEqual(a.properties.note.type, ['string', 'null']);
   assert.equal(sanitize('a—b', { maxLength: 2 }), 'a-');
 });
+
+test('potato route: own prompt and schema, sums checked, bad answer retried', async () => {
+  const potato = { system: readFileSync('prompts/potato-system.md', 'utf8'), schema: JSON.parse(readFileSync('prompts/potato-schema.json', 'utf8')) };
+  const ok = { photo_ok: true, photo_issue: null, pallet_label: 7, tubers_visible: 25, standard: 22, nonstd: 2, defect: 1, offsize: 0, defects: [{ type: 'парша', count: 2 }, { type: 'гниль', count: 1 }], quarantine: { moth: false, bacterial_rot: false, frozen: false }, confidence: 0.7, explanation: 'Один клубень с гнилью справа внизу.' };
+  validate(ok, potato.schema);
+  const calls = [];
+  const replies = [anthropicReply({ ...ok, standard: 20 }), anthropicReply(ok)];
+  const handle = createRelay({ env, system, schema, potato, log: quiet, fetchImpl: async (url, init) => { calls.push(JSON.parse(init.body)); return replies.shift(); } });
+  const req = p => new Request('http://relay/inspect-potato', { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN }, body: JSON.stringify(p) });
+  const good = { image: 'data:image/jpeg;base64,/9j/AAAA', mode: 'tray', expected_pallet: 7, tubers: 25, caliber_mm: [55, 80], profile: 'Магнит' };
+  const res = await handle(req(good));
+  const out = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(out.result.pallet_label, 7);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].system, /картофель/);
+  assert.equal((await handle(req({ ...good, mode: 'x' }))).status, 400);
+  const noPotato = createRelay({ env, system, schema, log: quiet, fetchImpl: async () => { throw new Error('no call'); } });
+  assert.equal((await noPotato(req(good))).status, 404);
+});
