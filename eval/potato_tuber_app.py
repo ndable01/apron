@@ -1,6 +1,6 @@
 """Exam of exactly what the app does: potato/tuber.js cuts the tuber out of the raw photo, the .onnx file scores it.
 
-BARI_Alu_7_Diamant of Multi-view was left out of training of tuber-v2h.onnx completely.
+BARI_Alu_7_Diamant of Multi-view was left out of training of tuber-v3h.onnx completely.
 Usage: python eval/potato_tuber_app.py <data dir> <work dir> [variety=BARI_Alu_7_Diamant]
 """
 import json, subprocess, sys
@@ -37,7 +37,7 @@ def run(i):
     subprocess.run(['node', '-e', JS, str(REPO / 'potato/tuber.js'), str(f)], check=True); return json.loads(f.read_text())
 with ThreadPoolExecutor(8) as ex: rows = [x for part in ex.map(run, range(8)) for x in part]
 opt = ort.SessionOptions(); opt.intra_op_num_threads = 2
-s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v2h.onnx'), opt)
+s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v3h.onnx'), opt)
 def score(x):
     if x['ok']: x['p'] = np.mean([s.run(None, {'photo': v[None].astype(np.float32)})[0][0] for v in np.fromfile(x['raw'], np.uint8).reshape(-1, 448, 448, 3)], 0).tolist()
     Path(x['raw']).unlink()
