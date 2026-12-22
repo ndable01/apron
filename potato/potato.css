@@ -184,6 +184,12 @@ label.btn, label.btn-line { position: relative; cursor: pointer; }
 .p-model { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--fill); font-size: 14px; line-height: 21px; display: flex; flex-direction: column; gap: 6px; }
 .p-warn { background: var(--warn-bg); }
 .p-bad { background: var(--bad-bg); color: var(--bad); }
+.p-photo.bad { outline: 4px solid #C93D32; outline-offset: -4px; }
+.p-shotlist { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; }
+.p-shotlist li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; color: var(--text); font-size: 15px; line-height: 22px; }
+.p-shotlist li::before { content: '✓'; height: 22px; border-radius: 50%; background: var(--good); color: #FFF; font-size: 13px; line-height: 22px; font-weight: 700; text-align: center; }
+.p-shotlist li.bad { color: var(--bad); font-weight: 600; }
+.p-shotlist li.bad::before { content: '✕'; background: var(--bad); }
 .p-bad .text-link { color: var(--text); font-size: 13px; }
 
 /* Forms */

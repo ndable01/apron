@@ -73,8 +73,23 @@
   // supplier's device and in short form (d, n, ok, l, q) in the report for the distribution centre.
   function modelOf(o) {
     var m = o && o.model; if (!m) return null;
-    return 'd' in m ? { defect: m.d, nonstd: m.n, ok: m.ok === true, label: m.l, quarantine: m.q || [] }
-      : { defect: m.defect, nonstd: m.nonstd, ok: m.photo_ok === true, label: m.pallet_label, quarantine: ['moth', 'bacterial_rot', 'frozen'].filter(function (k) { return m.quarantine && m.quarantine[k]; }) };
+    return 'd' in m ? { defect: m.d, nonstd: m.n, ok: m.ok === true, label: m.l, quarantine: m.q || [], missed: m.miss || [] }
+      : { missed: shotChecks(m.shot).filter(function (c) { return !c.ok; }).map(function (c) { return c.key; }), defect: m.defect, nonstd: m.nonstd, ok: m.photo_ok === true, label: m.pallet_label, quarantine: ['moth', 'bacterial_rot', 'frozen'].filter(function (k) { return m.quarantine && m.quarantine[k]; }) };
+  }
+  // Shooting conditions of a tray photo, as the relay saw them. A slice photo has none (layout is null).
+  function shotChecks(s) {
+    if (!s || !s.layout) return [];
+    var layer = s.layout === 'one_layer', frame = s.cropped <= 2 && !(s.cropped && !s.whole);
+    var list = [
+      { key: 'layout', ok: layer, text: layer ? 'Клубни лежат в один слой' : 'Клубни лежат вплотную или кучей' },
+      { key: 'frame', ok: frame, text: frame ? 'Лоток целиком в кадре' + (s.cropped ? ' (клубней у края: ' + s.cropped + ', они не посчитаны)' : '') : 'Край кадра обрезал клубни: ' + s.cropped },
+      { key: 'ruler', ok: s.ruler === true, text: s.ruler ? 'Линейка в кадре' : 'Нет линейки: размер клубней не проверить' },
+      { key: 'card', ok: s.card === true, text: s.card ? 'Карточка паллеты в кадре' : 'Нет карточки с номером паллеты' }];
+    // In a pile or a cut frame the count means nothing. The model may miss a tuber or two, so a small difference
+    // is only shown; the same limit as in relay/core.mjs (LIMITS.countShare).
+    var near = Math.abs(s.whole - s.declared) <= Math.max(1, Math.round(s.declared * 0.12));
+    if (layer && frame) list.push({ key: 'count', ok: near, text: s.whole === s.declared ? 'Клубней на фото: ' + s.whole + ', как указано' : near ? 'Модель насчитала ' + s.whole + ', указано ' + s.declared + ': пересчитайте' : 'На фото клубней: ' + s.whole + ', а указано ' + s.declared });
+    return list;
   }
   function photoGaps(o) {
     var gaps = [], m = modelOf(o);
@@ -88,6 +103,8 @@
   function pointProof(pt, pallet) {
     var gaps = photoGaps(pt), m = modelOf(pt);
     if (m && m.ok && m.label !== pallet) gaps.push('номер паллеты по фото не подтверждён');
+    if (m && m.ok && m.missed.indexOf('ruler') >= 0) gaps.push('на фото нет линейки');
+    if (m && m.ok && m.missed.indexOf('count') >= 0) gaps.push('число клубней на фото не совпало с указанным');
     if (pt.kgSrc !== 'sensor') gaps.push('вес вписан вручную');
     var doubt = m && m.ok && (m.defect > (pt.defectCount || 0) || m.defect + m.nonstd > (pt.defectCount || 0) + (pt.nonstdCount || 0));
     if (doubt) gaps.unshift('модель видит брак: ' + Number(m.defect) + ', нестандарт: ' + Number(m.nonstd) + '; поставщик указал ' + (pt.defectCount || 0) + ' и ' + (pt.nonstdCount || 0));
@@ -228,5 +245,5 @@
     return { v: 1, batch: batch, plan: makePlan(batch.pallets, random), points: {}, slice: { cut: 0, defect: 0, nonstd: 0, types: [], cutAt: null, photo: null }, flags: { moth: false, bacterial: false, frozen: false }, decision: null };
   }
 
-  return { PROFILES: PROFILES, SAMPLE: SAMPLE, LEVELS: LEVELS, TYPES: TYPES, SLICE_TYPES: SLICE_TYPES, makePlan: makePlan, pointDone: pointDone, pointCounted: pointCounted, pointLevel: pointLevel, evaluate: evaluate, pointProof: pointProof, modelOf: modelOf, readPallet: readPallet, example: example, emptyState: emptyState };
+  return { PROFILES: PROFILES, SAMPLE: SAMPLE, LEVELS: LEVELS, TYPES: TYPES, SLICE_TYPES: SLICE_TYPES, makePlan: makePlan, pointDone: pointDone, pointCounted: pointCounted, pointLevel: pointLevel, evaluate: evaluate, pointProof: pointProof, shotChecks: shotChecks, modelOf: modelOf, readPallet: readPallet, example: example, emptyState: emptyState };
 });

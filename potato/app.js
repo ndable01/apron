@@ -29,7 +29,7 @@
     return last === 'demo' ? stored(DEMO) : last === 'work' || last === null ? old : null;
   }
   function openBatch(state) {
-    S = state; draft = tuber = sample = change = null; lastId = S && S.lastId || null; syncState = 'off'; uploading = {}; unsent = false; tries = 0;
+    S = state; draft = tuber = sample = change = null; lastId = S && S.lastId || null; syncState = 'off'; uploading = {}; unsent = false; tries = 0; lost = false;
     put(OPEN, S ? S.demo ? 'demo' : 'work' : '');
     if (S) { save(); if (S.demo) warm(); }
   }
@@ -232,7 +232,7 @@
   }
   function shotName(again) { return phone() ? again ? 'Переснять' : 'Снять фото' : again ? 'Заменить фото' : 'Выбрать фото'; }
   function photoBlock(photo, label) {
-    return (photo ? '<img class="p-photo" src="' + photo + '" alt="' + esc(label) + '">' : '<div class="p-photo p-photo-empty">' + (draft && draft.model && 'd' in draft.model && S.demo ? 'В примере снимок не приложен' : 'Фото ещё нет') + '</div>') +
+    return (photo ? '<img class="p-photo' + (badShot() ? ' bad' : '') + '" src="' + photo + '" alt="' + esc(label) + '">' : '<div class="p-photo p-photo-empty">' + (draft && draft.model && 'd' in draft.model && S.demo ? 'В примере снимок не приложен' : 'Фото ещё нет') + '</div>') +
       '<label class="btn p-cam">' + shotName(!!photo) + '<input class="p-file" type="file" accept="image/*"' + (phone() ? ' capture="environment"' : '') + ' data-photo="1"></label>';
   }
   function weighRow(title, kg, kgValue, count, countValue) {
@@ -462,7 +462,7 @@
         '<div class="p-gauge" aria-hidden="true" style="--g:' + at(rule.green) + ';--y:' + at(rule.yellow) + '">' + (v === null ? '' : '<i style="left:' + at(v) + '"></i>') + '</div><p class="small muted">' + limitText(rule) + ' <span class="p-tag">' + SRC[rule.source] + '</span></p>' +
         (sum ? '<p class="small s-high">Брак и нестандарт вместе ' + pct(r.over) + ', а предел ГОСТ на их сумму ' + prof.combined + ' %.</p>' : '') + '</div>';
     }).join('');
-    var pic = function (o) { return o && (o.photo || o.photoUrl) || null; };
+    var pic = function (o) { return o && (!RC_ROOM && o.photo || ours(o.photoUrl) && o.photoUrl) || null; };
     var photos = S.plan.filter(function (x) { return pic(S.points[x.n]); }).slice(0, 4).map(function (x) { return '<img class="p-photo" src="' + esc(pic(S.points[x.n])) + '" alt="Лоток, точка ' + esc(x.n) + '">'; }).join('') + (pic(S.slice) ? '<img class="p-photo" src="' + esc(pic(S.slice)) + '" alt="Срез клубня">' : '');
     var decisions = ['Принять', 'Перебрать', 'Заменить паллеты', 'Не везти'], extra = tuberLog().length;
     var how = [r.slice ? 'Доля брака сочетает массу клубней с дефектами снаружи и число клубней с дефектами на срезе: ' + r.cut + ' разрезано, брак внутри ' + pct(r.slice.defect) + '.' : 'Доли считаются по массе пробы.' + (r.sliceSeen ? ' Срез одного клубня (внутри ' + INNER[r.sliceSeen] + ') в доли не входит: для них режут не меньше ' + Calc.SAMPLE.sliceFull + ' клубней.' : ''),
@@ -489,7 +489,11 @@
     var m = draft.model, slice = draft.mode === 'slice', inside = function (d, n) { return 'Внутри: ' + (d > 0 ? 'брак' : n > 0 ? 'нестандарт' : 'чисто'); };
     if (!m) return '<p class="small muted mt18">' + (MODEL_URL && slice ? 'После снимка модель подскажет, что внутри клубня. Если вы укажете лучше, чем увидела модель, РЦ получит оба ответа.' : MODEL_URL ? 'После снимка модель подскажет, сколько клубней с браком и нестандартом, и сверит номер паллеты на карточке. Если вы укажете меньше брака, чем увидела модель, РЦ получит оба числа.' : 'Модель не подключена: отметьте клубни вручную.') + '</p>';
     if ('d' in m) return '<p class="p-model"><b>Модель проверила фото.</b> ' + (slice ? inside(m.d, m.n) : 'Брак: ' + Number(m.d) + ', нестандарт: ' + Number(m.n)) + (S.demo ? '. Это готовая точка примера, ответ демонстрационный.' : '.') + '</p>';
-    if (!m.photo_ok) return '<p class="p-model p-warn"><b>Переснимите.</b> ' + esc(m.photo_issue || '') + '</p>';
+    var checks = Calc.shotChecks(m.shot), failed = checks.some(function (c) { return !c.ok; });
+    var shot = checks.length && (failed || !m.photo_ok) ? '<ul class="p-shotlist">' + checks.map(function (c) { return '<li class="' + (c.ok ? 'ok' : 'bad') + '"><span class="p-sr">' + (c.ok ? 'Выполнено: ' : 'Не выполнено: ') + '</span>' + esc(c.text) + '</li>'; }).join('') + '</ul>' : '';
+    if (!m.photo_ok) return '<div class="p-model p-bad" role="alert"><b>Переснимите фото</b><p>' + esc(m.photo_issue || '') + '</p>' + shot + '</div>';
+    if (failed) shot = '<div class="p-model p-bad" role="alert"><b>Условия съёмки выполнены не все</b>' + shot + '<p class="small">Переснимите лоток. Иначе РЦ увидит, что точка подтверждена не полностью.</p></div>';
+    else shot = checks.length ? '<p class="small s-low mt18">Условия съёмки выполнены.</p>' : '';
     var q = m.quarantine, quar = [q.moth && 'похоже на моль', q.bacterial_rot && 'похоже на бактериальную гниль', q.frozen && 'похоже на подмороженные клубни'].filter(Boolean);
     var label = '';
     if (draft.mode === 'tray') {
@@ -497,13 +501,18 @@
       else if (m.pallet_label === draft.expected) label = '<p class="small s-low">Номер паллеты на карточке совпал с планом: ' + draft.expected + '.</p>';
       else label = '<p class="small muted">Номер паллеты на фото не прочитан: положите карточку цифрами к камере.</p>';
     }
-    return '<div class="p-model"><b>Подсказка модели</b> <span class="small muted">уверенность ' + Math.round(m.confidence * 100) + ' %</span>' +
+    return shot + '<div class="p-model"><b>Подсказка модели</b> <span class="small muted">уверенность ' + Math.round(m.confidence * 100) + ' %</span>' +
       '<p class="small">' + (slice ? inside(m.defect, m.nonstd) : 'Видно клубней: ' + m.tubers_visible + '. Брак: ' + m.defect + ', нестандарт: ' + m.nonstd + (m.offsize ? ', вне калибра: ' + m.offsize : '')) + '.</p>' +
       '<p class="small">' + esc(m.explanation) + '</p>' + label +
       (quar.length ? '<p class="p-model p-bad">' + esc(quar.join(', ')) + '. Проверьте клубни и отметьте на экране «Погрузка».</p>' : '') +
       '<p class="small muted">' + (slice ? 'Ответ модели отмечен ниже. Если поставите лучше' : 'Штуки и виды дефектов модель вписала в форму ниже. Если исправите в меньшую сторону') + ', РЦ увидит расхождение и фото.</p></div>';
   }
-  function refreshModelBox() { var b = document.getElementById('model-box'); if (b) b.innerHTML = modelBox(); }
+  function badShot() { var m = draft && !draft.busy && draft.model; return !!m && !('d' in m) && (!m.photo_ok || Calc.shotChecks(m.shot).some(function (c) { return !c.ok; })); }
+  function refreshModelBox() {
+    var b = document.getElementById('model-box'); if (!b) return;
+    b.innerHTML = modelBox();
+    var i = app.querySelector('.p-left img.p-photo'); if (i) i.classList.toggle('bad', badShot());
+  }
   function fillFromModel(m) {
     var f = document.getElementById(draft.mode === 'tray' ? 'point-form' : 'slice-form');
     if (!f || !m.photo_ok) return;
@@ -536,31 +545,33 @@
     if (draft === mine) { refreshModelBox(); if (mine.model) fillFromModel(mine.model); }
   }
 
-  // ---------- Sync with the distribution centre: one ntfy topic per batch ----------
-  // The supplier publishes a snapshot without photos (photos go as ntfy attachments), the RC sends back its decision.
+  // ---------- Sync with the distribution centre: one room per batch on our own server (relay/rooms.mjs) ----------
+  // The supplier publishes a snapshot without photos (photos go separately), the RC sends back its decision.
   // sent: what happened to the centre's decision on its way to the supplier. stale: figures changed after it.
   var sent = null, stale = false, signed = null;
   function sign(x) { return JSON.stringify([x.batch.profile, x.batch.tempC, x.flags, x.slice.cut, x.slice.defect, x.slice.nonstd, x.plan.map(function (p) { var o = x.points[p.n] || {}; return [o.kg, o.defectKg, o.nonstdKg, o.offsizeKg, o.defectCount, o.nonstdCount, o.labelPallet || null]; })]); }
-  var NTFY = 'https://ntfy.sh', syncState = 'off', lastId = S && S.lastId || null, pubTimer = null, uploading = {};
+  var ROOMS = 'https://apron-rooms-1085045494168.europe-west4.run.app', syncState = 'off', lastId = S && S.lastId || null, pubTimer = null, uploading = {};
   // unsent: the supplier's report has not reached the service yet. Reading can work while sending is refused.
-  var unsent = false, tries = 0;
+  // lost: the server keeps rooms in memory and has restarted, so both sides send their part again.
+  var unsent = false, tries = 0, lost = false, polling = false;
+  function ours(url) { return typeof url === 'string' && url.indexOf(ROOMS + '/file/') === 0; }
   function newRoom() { var c = 'abcdefghjkmnpqrstuvwxyz23456789', r = 'apron-'; for (var i = 0; i < 10; i++) r += c[Math.floor(Math.random() * c.length)]; return r; }
   function room() { return RC_ROOM || (S && S.room) || null; }
   function rcLink() { return location.origin + location.pathname + '?role=rc&room=' + encodeURIComponent(S.room); }
   function syncLine() { return unsent && !RC_ROOM ? 'Отчёт не отправлен' : syncState === 'online' ? 'На связи с ' + (RC_ROOM ? 'поставщиком' : 'РЦ') : syncState === 'offline' ? 'Нет связи, повторяем' : 'Подключаемся…'; }
   function shareCard() {
-    if (!S.room) return '<section class="card no-print"><h2 class="h2">Отправить в РЦ</h2><p class="small muted">РЦ увидит отчёт на своём устройстве и пришлёт решение сюда. Данные идут через открытый сервис ntfy.sh: в них нет ничего, кроме этой партии.</p><button class="btn-line mt18" type="button" data-act="share">Создать ссылку для РЦ</button></section>';
+    if (!S.room) return '<section class="card no-print"><h2 class="h2">Отправить в РЦ</h2><p class="small muted">РЦ увидит отчёт на своём устройстве и пришлёт решение сюда. Данные идут через сервер Apron и хранятся там не дольше 12 часов.</p><button class="btn-line mt18" type="button" data-act="share">Создать ссылку для РЦ</button></section>';
     return '<section class="card no-print"><div class="card-head"><h2 class="h2">Ссылка для РЦ</h2><span class="small muted">' + esc(syncLine()) + '</span></div><p class="small" style="overflow-wrap:anywhere">' + esc(rcLink()) + '</p>' + (unsent ? '<p class="p-flag">Сервис обмена не принял отчёт, по ссылке РЦ его пока не увидит. Повторяем сами. Показать отчёт можно здесь, на вкладке «Отчёт РЦ».</p>' : '') + '<button class="btn-line mt18" type="button" data-act="copy-link">Скопировать ссылку</button>' + (S.decision ? '<p class="small mt18">Решение РЦ: <b>' + esc(S.decision) + '</b></p>' : '') + '</section>';
   }
   async function post(obj) {
-    try { var res = await fetch(NTFY + '/' + room(), { method: 'POST', body: JSON.stringify(obj) }); syncState = res.ok ? 'online' : 'offline'; return res.ok; }
+    try { var res = await fetch(ROOMS + '/' + room(), { method: 'POST', body: JSON.stringify(obj) }); syncState = res.ok ? 'online' : 'offline'; return res.ok; }
     catch (e) { syncState = 'offline'; return false; }
   }
   function slim(o) {
     if (!o) return o;
     var out = {}; Object.keys(o).forEach(function (k) { if (k !== 'photo' && k !== 'model') out[k] = o[k]; });
     out.hasPhoto = !!(o.photo || o.photoUrl || o.hasPhoto);
-    if (o.model) { var m = Calc.modelOf(o); out.model = { d: m.defect, n: m.nonstd, ok: m.ok, l: m.label, q: m.quarantine }; }
+    if (o.model) { var m = Calc.modelOf(o); out.model = { d: m.defect, n: m.nonstd, ok: m.ok, l: m.label, q: m.quarantine, miss: m.missed }; }
     return out;
   }
   function snapshot() {
@@ -568,13 +579,13 @@
     return { t: 'snap', ts: Date.now(), s: { v: 1, batch: S.batch, plan: S.plan, points: pts, slice: slim(S.slice), flags: S.flags, demo: !!S.demo, decision: S.decision, tubers: S.tubers || [] } };
   }
   async function uploadPhoto(o, name) {
-    if (!o || !o.photo || o.photoUrl || uploading[name]) return false;
+    if (!o || !o.photo || ours(o.photoUrl) || uploading[name]) return false;
     uploading[name] = true;
     try {
       var blob = await (await fetch(o.photo)).blob();
-      var res = await fetch(NTFY + '/' + room() + '?filename=' + encodeURIComponent(name + '.jpg'), { method: 'PUT', body: blob });
+      var res = await fetch(ROOMS + '/' + room() + '?filename=' + encodeURIComponent(name + '.jpg'), { method: 'PUT', body: blob });
       var body = res.ok ? await res.json() : null, url = body && body.attachment && body.attachment.url;
-      if (url && url.indexOf(NTFY + '/') === 0) { o.photoUrl = url; return true; }
+      if (ours(url)) { o.photoUrl = url; return true; }
     } catch (e) { /* The report goes without this photo. */ }
     finally { uploading[name] = false; }
     return false;
@@ -597,32 +608,36 @@
     }, wait || 800);
   }
   function refreshShare() { if (!RC_ROOM && location.hash.slice(1) === 'home' || (!RC_ROOM && !location.hash)) render(true); }
-  async function readSnap(m) {
-    if (m.message) { try { return JSON.parse(m.message); } catch (e) { /* Big snapshots arrive as an attachment. */ } }
-    if (m.attachment && m.attachment.url && m.attachment.url.indexOf(NTFY + '/') === 0) { try { return await (await fetch(m.attachment.url)).json(); } catch (e) { return null; } }
-    return null;
-  }
+  function readSnap(m) { try { return JSON.parse(m.message); } catch (e) { return null; } }
   function validSnap(x) { return x && x.t === 'snap' && x.s && x.s.v === 1 && x.s.batch && Array.isArray(x.s.plan) && x.s.plan.length <= 60 && x.s.points && typeof x.s.points === 'object' && x.s.slice && x.s.flags && Calc.PROFILES[x.s.batch.profile]; }
   async function poll() {
-    if (!room()) return;
-    var at = room();
+    // A hidden page asks nothing: it catches up as soon as it is shown again.
+    if (!room() || polling || document.hidden) return;
+    var at = room(), ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 15000);
+    polling = true;
     try {
-      var res = await fetch(NTFY + '/' + room() + '/json?poll=1&since=' + (lastId || '12h'), { cache: 'no-store' });
+      var res = await fetch(ROOMS + '/' + room() + '/json?since=' + (lastId || 'all'), { cache: 'no-store', signal: ctrl.signal });
       if (!res.ok) throw new Error('poll');
       var lines = (await res.text()).split('\n').filter(Boolean), dirty = false;
       if (room() !== at) return;
       for (var i = 0; i < lines.length; i++) {
         var m; try { m = JSON.parse(lines[i]); } catch (e) { continue; }
+        if (m.event === 'empty') {
+          lastId = null;
+          if (RC_ROOM) lost = true;
+          else if (S && !unsent) { S.plan.map(function (p) { return S.points[p.n]; }).concat(S.slice).forEach(function (o) { if (o && o.photo) delete o.photoUrl; }); schedulePublish(); }
+        }
         if (m.event !== 'message') continue;
         lastId = m.id;
         if (RC_ROOM) {
-          if (m.attachment && /^(tochka|srez)/.test(m.attachment.name || '')) continue;
-          var x = await readSnap(m);
+          if (m.attachment) continue;
+          var x = readSnap(m);
           if (validSnap(x)) {
             var mine = S && S.decision; S = x.s; dirty = true;
             // The supplier's snapshot may not know the decision yet; if the figures changed, the old one no longer counts.
-            if (mine && signed === sign(S)) S.decision = mine;
+            if (mine && signed === sign(S)) { if (lost && sent === 'sent' && S.decision !== mine) post({ t: 'decision', d: mine, ts: Date.now() }); S.decision = mine; }
             else if (mine && !S.decision) { stale = true; sent = signed = null; }
+            lost = false;
           } else if (x && x.t === 'decision' && S) { S.decision = String(x.d).slice(0, 40); sent = 'sent'; stale = false; signed = sign(S); dirty = true; }
         } else if (S) {
           var y = null; try { y = JSON.parse(m.message); } catch (e) { /* Not a decision. */ }
@@ -635,8 +650,10 @@
       // The supplier may be typing on a form: redraw only the overview screens.
       if (dirty || was !== 'online') { if (RC_ROOM || ['', 'home', 'rc'].indexOf(location.hash.slice(1)) >= 0) render(true); }
     } catch (e) { if (syncState !== 'offline') { syncState = 'offline'; if (RC_ROOM) render(true); } }
+    finally { clearTimeout(timer); polling = false; }
   }
   setInterval(poll, 4000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
   if (room()) { poll(); if (!RC_ROOM) schedulePublish(); }
 
   // ---------- Router and events ----------

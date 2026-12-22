@@ -137,3 +137,25 @@ test('the demo story: point 10 turns the example red by weighing', () => {
   const r = Calc.evaluate(s);
   assert.deepEqual([r.light, r.shares.defect, r.done, r.complete], ['red', 4.4, 10, true]);
 });
+
+test('shooting conditions: a tray photo without a ruler or with a wrong count is not full proof', () => {
+  const shot = { layout: 'one_layer', whole: 25, cropped: 0, declared: 25, ruler: true, card: true };
+  const bad = s => Calc.shotChecks({ ...shot, ...s }).filter(c => !c.ok).map(c => c.key);
+  assert.deepEqual(bad({}), []);
+  assert.deepEqual(bad({ ruler: false }), ['ruler']);
+  assert.deepEqual(bad({ whole: 21, card: false }), ['card', 'count']);
+  // One tuber off may be the model's own mistake: the person is asked to recount, nothing turns red.
+  assert.deepEqual(bad({ whole: 24 }), []);
+  assert.match(Calc.shotChecks({ ...shot, whole: 24 }).at(-1).text, /насчитала 24, указано 25/);
+  // In a pile the count means nothing, so only the pile is reported.
+  assert.deepEqual(bad({ layout: 'pile', whole: 33 }), ['layout']);
+  assert.deepEqual(bad({ cropped: 5, whole: 20 }), ['frame']);
+  assert.deepEqual(Calc.shotChecks({ ...shot, layout: null }), []);
+  const model = s => ({ photo_ok: true, defect: 0, nonstd: 0, pallet_label: 3, quarantine: {}, shot: { ...shot, ...s } });
+  const pt = m => ({ kg: 4.5, tubers: 25, photo: 'x', fresh: true, kgSrc: 'sensor', model: m });
+  assert.equal(Calc.pointProof(pt(model({})), 3).state, 'proved');
+  assert.deepEqual(Calc.pointProof(pt(model({ ruler: false })), 3), { state: 'word', gaps: ['на фото нет линейки'] });
+  // The short form sent to the distribution centre keeps the same verdict.
+  assert.deepEqual(Calc.pointProof(pt({ d: 0, n: 0, ok: true, l: 3, q: [], miss: ['ruler'] }), 3).gaps, ['на фото нет линейки']);
+  assert.equal(Calc.pointProof(pt({ d: 0, n: 0, ok: true, l: 3, q: [] }), 3).state, 'proved');
+});
