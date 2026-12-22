@@ -40,17 +40,17 @@
   function seg(active) {
     return '<nav class="seg no-print" aria-label="Роль"><' + (active === 'sup' ? 'span aria-current="page"' : 'button type="button" data-go="home"') + '>Поставщик</' + (active === 'sup' ? 'span' : 'button') + '><' + (active === 'rc' ? 'span aria-current="page"' : 'button type="button" data-go="rc"') + '>РЦ</' + (active === 'rc' ? 'span' : 'button') + '></nav>';
   }
-  var LIGHT = { green: 'Зелёный: можно отгружать', yellow: 'Жёлтый: по согласованию с РЦ или после переборки', red: 'Красный: не отгружать как есть' };
+  var LIGHT = { green: ['Зелёный', 'Можно отгружать'], yellow: ['Жёлтый', 'По согласованию с РЦ или после переборки'], red: ['Красный', 'Не отгружать как есть'] };
   var SRC = { spec: 'из спецификации', assumption: 'допущение' };
 
   // ---------- Screens ----------
   function screenStart() {
-    return '<section class="screen">' + topbar() +
-      '<header class="head"><h1 class="title">Проверка картофеля перед отгрузкой</h1><p class="sub">Поставщик отбирает пробу по плану Apron, взвешивает и отмечает клубни, режет часть пробы. Apron считает доли по массе и показывает светофор. Решение принимает эксперт распределительного центра (РЦ) сети.</p></header>' +
-      '<p class="note">Отметки по пробе подтверждает поставщик. Отдельный клубень можно проверить на гниль: модель подсказывает, решает человек.</p>' +
-      '<div class="grow"></div><div class="actions mt18"><button class="btn" type="button" data-act="example">Открыть пример: 9 из 10 точек</button><button class="btn-line" type="button" data-go="form">Новая партия</button></div></section>';
+    return '<section class="screen p-start">' + topbar() +
+      '<h1 class="p-hero">Проверяем картофель <em>до отгрузки</em></h1>' +
+      '<div class="p-stage" aria-hidden="true"><svg viewBox="0 0 390 300" preserveAspectRatio="none"><path d="M-30 282C120 282 130 60 420 44" fill="none" stroke="currentColor" stroke-width="58"/></svg><img src="tuber.webp" alt="" width="860" height="521"></div>' +
+      '<p class="p-lead">Apron говорит, откуда взять пробу, считает брак по массе и показывает светофор. Решение принимает эксперт распределительного центра (РЦ) сети.</p>' +
+      '<div class="actions"><button class="btn" type="button" data-act="example">Открыть пример партии</button><button class="btn-line" type="button" data-go="form">Новая партия</button></div><p class="p-credit">Фото клубня: <a href="https://data.mendeley.com/datasets/4vty9rz7zw" target="_blank" rel="noopener">датасет Diamant</a>, CC BY 4.0, фон убран</p></section>';
   }
-
   function field(label, name, value, type, extra) {
     return '<label>' + label + '<input name="' + name + '" type="' + (type || 'text') + '" value="' + esc(value) + '"' + (extra || '') + '></label>';
   }
@@ -89,51 +89,59 @@
     save(); go('home');
   }
 
-  function stepRow(n, title, plain, sum, done, route) {
-    return '<button class="p-step" type="button" data-go="' + route + '"><span class="p-num' + (done ? ' done' : '') + '">' + (done ? '✓' : n) + '</span><span class="cl-text"><span class="cl-title">' + title + '</span><span class="cl-plain">' + plain + '</span><span class="cl-sum">' + sum + '</span></span><span class="cl-chev" aria-hidden="true">›</span></button>';
+  function stepRow(n, title, plain, sum, done, route, extra) {
+    return '<button class="p-step' + (done ? ' done' : '') + '" type="button" data-go="' + route + '"><span class="p-num">' + (done ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg><span class="p-sr">Готово</span>' : n) + '</span><span class="p-step-text"><b>' + title + '</b><span>' + sum + '</span>' + (done ? '' : '<span class="p-plain">' + plain + '</span>') + (extra || '') + '</span><span class="p-chev" aria-hidden="true"></span></button>';
+  }
+  function planBar() {
+    return '<span class="p-bar" aria-hidden="true">' + S.plan.map(function (x) { var pt = S.points[x.n]; return '<i class="' + (pt && pt.labelPallet && pt.labelPallet !== x.p ? 'wrong' : Calc.pointLevel(pt)) + '"></i>'; }).join('') + '</span>';
+  }
+  function hero(role, right, title, sub, meta) {
+    return '<div class="p-top">' + topbar(null, right) + (role ? seg(role) : '<p class="small">' + esc(syncLine()) + '</p>') + '<header class="head"><h1 class="title">' + title + '</h1><p class="sub">' + sub + '</p>' + (meta ? '<p class="p-meta">' + meta + '</p>' : '') + '</header></div>';
   }
   function lightCard(r) {
-    var cls = r.light || 'none';
-    var head = r.light ? LIGHT[r.light] : 'Пока нет данных';
-    return '<div class="p-light ' + cls + '"><span class="small muted">' + (r.complete ? 'Вердикт по пробе' : 'Предварительно: проба не закончена') + '</span><strong>' + head + '</strong>' + (r.reason ? '<span class="small">' + esc(r.reason) + '</span>' : '') + '</div>';
+    var head = r.light ? LIGHT[r.light] : ['Пока нет данных', 'Снимите первую точку по плану отбора'];
+    return '<section class="p-verdict ' + (r.light || 'none') + '"><span class="p-lamps" aria-hidden="true"><i></i><i></i><i></i></span><div><h2>' + head[0] + '</h2><p>' + head[1] + '</p>' +
+      (r.reason ? '<p class="p-why">' + esc(r.reason) + '</p>' : '') + '<p class="p-state">' + (r.complete ? 'Вердикт по пробе' : 'Предварительно: проба не закончена') + '</p></div></section>';
   }
   function screenHome() {
     var b = S.batch, r = Calc.evaluate(S), sl = S.slice;
     var sinceSort = b.sortedAt ? (Date.now() - Date.parse(b.sortedAt)) / 3600000 : null;
-    return '<section class="screen">' + topbar(null, '<button class="text-link" type="button" data-go="form">Партия</button>') + seg('sup') +
-      '<header class="head"><h1 class="title">' + esc(b.variety || 'Картофель') + ', ' + fmt(b.massT, 0) + ' т</h1><p class="sub">' + esc(b.supplier) + ' → ' + esc(r.profile.name) + (b.rc ? ', ' + esc(b.rc) : '') + '</p><p class="small muted">Партия ' + esc(b.code) + '. ' + b.pallets + ' паллет по ' + b.netsPerPallet + ' сеток. ' + (b.source === 'storage' ? 'Из хранилища' : 'С поля') + '.' + (b.example ? ' Пример: первые 9 точек заданы заранее.' : '') + '</p></header>' +
+    return '<section class="screen">' + hero('sup', '<button class="text-link" type="button" data-go="form">Изменить партию</button>', esc(b.variety || 'Картофель') + ', ' + fmt(b.massT, 0) + ' т',
+        esc(b.supplier) + ' → ' + esc(r.profile.name) + (b.rc ? ', ' + esc(b.rc) : ''),
+        'Партия ' + esc(b.code) + ', ' + b.pallets + ' паллет по ' + b.netsPerPallet + ' сеток, ' + (b.source === 'storage' ? 'из хранилища' : 'с поля') + (b.example ? '. Это пример, 9 точек уже сняты' : '')) +
       lightCard(r) +
       '<div class="p-steps">' +
-      stepRow(1, 'План отбора', 'Apron случайно назначил ' + Calc.SAMPLE.points + ' точек по ' + Calc.SAMPLE.perPoint + ' клубней', 'Снято ' + r.done + ' из ' + r.total + ', ' + fmt(r.kg) + ' кг', r.done >= r.total, 'plan') +
-      stepRow(2, 'Срез', 'Не меньше ' + Calc.SAMPLE.slice + ' клубней, не раньше чем через 4 часа после сортировки', 'Разрезано ' + (sl.cut || 0) + ' из ' + Calc.SAMPLE.slice + (sinceSort !== null ? '. После сортировки прошло ' + fmt(sinceSort, 0) + ' ч' : ''), (sl.cut || 0) >= Calc.SAMPLE.slice, 'slice') +
+      stepRow(1, 'План отбора', Calc.SAMPLE.points + ' случайных точек по ' + Calc.SAMPLE.perPoint + ' клубней', 'Снято ' + r.done + ' из ' + r.total + ', ' + fmt(r.kg) + ' кг', r.done >= r.total, 'plan', planBar()) +
+      stepRow(2, 'Срез', 'Не раньше чем через 4 часа после сортировки' + (sinceSort !== null ? ', прошло ' + fmt(sinceSort, 0) + ' ч' : ''), 'Разрезано ' + (sl.cut || 0) + ' из ' + Calc.SAMPLE.slice, (sl.cut || 0) >= Calc.SAMPLE.slice, 'slice') +
       stepRow(3, 'Погрузка', 'Температура клубней щупом и признаки карантина', b.tempC !== null && b.tempC !== undefined ? 'Клубни ' + fmt(b.tempC) + ' °C' : 'Не измерено', b.tempC !== null && b.tempC !== undefined, 'load') +
-      stepRow(4, 'Отчёт для РЦ', 'Светофор, доли по массе и тепловая карта', S.decision ? 'Решение РЦ: ' + esc(S.decision) : 'Ждёт решения РЦ', !!S.decision, 'rc') +
-      '</div><button class="btn-line mt18 no-print" type="button" data-go="tuber">Проверить один клубень на гниль</button>' + shareCard() + heatCard(r) +
+      stepRow(4, 'Отчёт для РЦ', 'Светофор, доли по массе и карта машины', S.decision ? 'Решение РЦ: ' + esc(S.decision) : 'Ждёт решения РЦ', !!S.decision, 'rc') +
+      '</div><button class="p-feature no-print" type="button" data-go="tuber"><span><b>Проверить клубень на гниль</b><span>Модель подскажет по фото, решаете вы</span></span><img src="tuber.webp" alt="" width="860" height="521"></button>' + heatCard(r) + shareCard() +
       '<div class="actions mt18 no-print"><button class="btn-text muted" type="button" data-act="reset">Начать новую партию</button></div></section>';
   }
 
   function heatCard(r) {
-    var tiles = '';
+    var tiles = '', count = { clean: 0, nonstd: 0, defect: 0, planned: 0, wrong: 0 };
     for (var p = 1; p <= S.batch.pallets; p++) {
       var pts = S.plan.filter(function (x) { return x.p === p; });
       var cls = '', sub = '';
       if (pts.length) {
         var levels = pts.map(function (x) { var pt = S.points[x.n]; return pt && pt.labelPallet && pt.labelPallet !== x.p ? 'wrong' : Calc.pointLevel(pt); });
         cls = levels.indexOf('wrong') >= 0 ? 'wrong' : levels.indexOf('defect') >= 0 ? 'defect' : levels.indexOf('nonstd') >= 0 ? 'nonstd' : levels.indexOf('clean') >= 0 ? 'clean' : 'planned';
-        sub = pts.map(function (x) { return x.level; }).join(', ');
+        sub = pts.map(function (x) { return 'точка ' + x.n + ', ' + x.level; }).join('; '); count[cls]++;
       }
-      tiles += '<div class="p-tile ' + cls + '" title="Паллета ' + p + (sub ? ': ' + sub : '') + '"><b>' + p + '</b>' + (pts.length ? '<span>' + pts.map(function (x) { return 'т' + x.n; }).join(' ') + '</span>' : '') + '</div>';
+      tiles += '<span class="p-tile ' + cls + '" title="Паллета ' + p + (sub ? ': ' + sub : ', пробу не брали') + '">' + p + '</span>';
     }
-    return '<section class="card"><div class="card-head"><h2 class="h2">Где брали пробу</h2><span class="small muted">' + r.done + ' из ' + r.total + '</span></div>' +
-      '<p class="small muted">Квадрат — паллета в машине. Цвет показывает, нашли ли в точке клубни с дефектами. По 25 клубням паллету не оценить: вердикт считается по всей машине.</p>' +
-      '<div class="p-map">' + tiles + '</div><div class="p-legend"><span class="clean">без дефектов</span><span class="nonstd">нестандарт</span><span class="defect">есть брак</span><span class="planned">ещё не сняли</span></div></section>';
+    var legend = [['clean', 'без дефектов'], ['nonstd', 'нестандарт'], ['defect', 'есть брак'], ['planned', 'ещё не сняли'], ['wrong', 'не та паллета']].filter(function (x) { return count[x[0]]; }).map(function (x) { return '<span class="' + x[0] + '">' + x[1] + ' <b>' + count[x[0]] + '</b></span>'; }).join('');
+    return '<section class="card p-truck-card"><div class="card-head"><h2 class="h2">Где брали пробу</h2><span class="small muted">' + r.done + ' из ' + r.total + '</span></div>' +
+      '<div class="p-truck"><div class="p-map">' + tiles + '</div><span class="p-cab" aria-hidden="true"></span></div><div class="p-legend">' + legend + '</div>' +
+      '<p class="small muted p-note">Номера паллет в машине. По 25 клубням паллету не оценить, поэтому вердикт считается по всей машине.</p></section>';
   }
 
   function screenPlan() {
     var rows = S.plan.map(function (x) {
       var pt = S.points[x.n], lvl = Calc.pointLevel(pt);
-      var badge = lvl === 'empty' ? 'снять' : lvl === 'clean' ? 'без дефектов' : lvl === 'nonstd' ? 'нестандарт' : 'брак';
-      return '<button class="p-point" type="button" data-go="point-' + x.n + '"><span class="row-l"><span class="row-t">Точка ' + x.n + ': паллета ' + x.p + ', ' + x.level + '</span><span class="row-s small muted">' + (Calc.pointDone(pt) ? fmt(pt.kg, 2) + ' кг, ' + (pt.tubers || 25) + ' клубней' + (pt.manual ? ', вручную' : '') : 'Возьмите 25 клубней с глубины не меньше 15 см') + '</span></span><span class="p-badge ' + (lvl === 'empty' ? '' : lvl) + '">' + badge + '</span></button>';
+      var badge = lvl === 'empty' ? 'снять' : lvl === 'clean' ? 'чисто' : lvl === 'nonstd' ? 'нестандарт' : 'брак';
+      return '<button class="p-point" type="button" data-go="point-' + x.n + '"><span class="p-pallet ' + (lvl === 'empty' ? 'planned' : lvl) + '">' + x.p + '</span><span class="row-l"><b>Паллета ' + x.p + ', ' + x.level + '</b><span class="small muted">' + (Calc.pointDone(pt) ? 'Точка ' + x.n + (pt.manual ? ', вручную' : ', с моделью') : 'Точка ' + x.n + ': возьмите 25 клубней') + '</span></span><span class="p-badge ' + (lvl === 'empty' ? '' : lvl) + '">' + badge + '</span></button>';
     }).join('');
     return '<section class="screen">' + topbar('home', S.batch.code) +
       '<header class="head"><h1 class="title">План отбора</h1><p class="sub">Apron выбрал точки случайно: поставщик не решает, какие клубни показать. Одна точка — один лоток, 25 клубней.</p></header>' +
@@ -145,7 +153,11 @@
   }
   function photoBlock(photo, label) {
     return (photo ? '<img class="p-photo" src="' + photo + '" alt="' + esc(label) + '">' : '<div class="p-photo p-photo-empty">Фото ещё нет</div>') +
-      '<label class="btn-line" style="position:relative">' + (photo ? 'Переснять' : 'Снять камерой телефона') + '<input class="p-file" type="file" accept="image/*" capture="environment" data-photo="1"></label>';
+      '<label class="btn p-cam">' + (photo ? 'Переснять' : 'Снять камерой телефона') + '<input class="p-file" type="file" accept="image/*" capture="environment" data-photo="1"></label>';
+  }
+  function weighRow(title, kg, kgValue, count, countValue) {
+    return '<b>' + title + '</b><input name="' + kg + '" type="number" step="0.01" min="0" inputmode="decimal" aria-label="' + title + ', кг" value="' + esc(kgValue || '') + '">' +
+      (count ? '<input name="' + count + '" type="number" min="' + (count === 'tubers' ? 1 : 0) + '" inputmode="numeric" aria-label="' + title + ', штук" value="' + esc(countValue || '') + '">' : '<span></span>');
   }
   function screenPoint(n) {
     var x = S.plan.find(function (p) { return p.n === n; });
@@ -153,13 +165,11 @@
     var pt = S.points[n] || { tubers: 25, types: [] };
     draft = draft && draft.key === 'point-' + n ? draft : { key: 'point-' + n, mode: 'tray', expected: x.p, tubers: pt.tubers || 25, photo: pt.photo || null, types: (pt.types || []).slice(), model: pt.model || null, labelPallet: pt.labelPallet || null };
     return '<section class="screen">' + topbar('plan', 'Точка ' + n + ' из ' + S.plan.length) +
-      '<header class="head"><h1 class="title">Паллета ' + x.p + ', ' + x.level + '</h1><p class="sub">Возьмите 25 клубней из сеток этого места, с глубины не меньше 15 см. Помойте, разложите на лотке в один слой, рядом положите линейку и карточку с номером паллеты. Снимите сверху, переверните клубни и снимите ещё раз.</p></header>' +
+      '<header class="head"><h1 class="title">Паллета ' + x.p + ', ' + x.level + '</h1></header><ol class="p-how"><li>Возьмите 25 клубней из сеток этого места, с глубины не меньше 15 см</li><li>Помойте и разложите на лотке в один слой</li><li>Рядом положите линейку и карточку с номером паллеты</li><li>Снимите сверху, переверните клубни и снимите ещё раз</li></ol>' +
       '<section class="card">' + photoBlock(draft.photo, 'Лоток точки ' + n) + '<div id="model-box">' + modelBox() + '</div></section>' +
-      '<form class="edit-form mt18" id="point-form" novalidate><fieldset><legend>Вес на весах</legend><p class="field-help">Взвесьте весь лоток, затем отдельно кучки по классам. Доли считаются по массе.</p><div class="form-grid">' +
-      field('Весь лоток, кг', 'kg', pt.kg, 'number', ' step="0.01" min="0" inputmode="decimal"') + field('Клубней на лотке', 'tubers', pt.tubers || 25, 'number', ' min="1" inputmode="numeric"') +
-      field('Брак, кг', 'defectKg', pt.defectKg || '', 'number', ' step="0.01" min="0" inputmode="decimal"') + field('Брак, штук', 'defectCount', pt.defectCount || '', 'number', ' min="0" inputmode="numeric"') +
-      field('Нестандарт, кг', 'nonstdKg', pt.nonstdKg || '', 'number', ' step="0.01" min="0" inputmode="decimal"') + field('Нестандарт, штук', 'nonstdCount', pt.nonstdCount || '', 'number', ' min="0" inputmode="numeric"') +
-      field('Некалибр, кг', 'offsizeKg', pt.offsizeKg || '', 'number', ' step="0.01" min="0" inputmode="decimal"') +
+      '<form class="edit-form mt18" id="point-form" novalidate><fieldset><legend>Вес на весах</legend><p class="field-help">Взвесьте весь лоток, затем отдельно кучки по классам.</p><div class="p-weigh">' +
+      '<span></span><span class="p-col">кг</span><span class="p-col">штук</span>' +
+      weighRow('Весь лоток', 'kg', pt.kg, 'tubers', pt.tubers || 25) + weighRow('Брак', 'defectKg', pt.defectKg, 'defectCount', pt.defectCount) + weighRow('Нестандарт', 'nonstdKg', pt.nonstdKg, 'nonstdCount', pt.nonstdCount) + weighRow('Некалибр', 'offsizeKg', pt.offsizeKg) +
       '</div><p class="field-help">Калибр по профилю: ' + Calc.PROFILES[S.batch.profile].caliber[S.batch.shape][0] + '–' + Calc.PROFILES[S.batch.profile].caliber[S.batch.shape][1] + ' мм по квадратному отверстию. Если у клубня несколько дефектов, он идёт по самому тяжёлому.</p></fieldset>' +
       '<fieldset><legend>Что нашли</legend>' + chips('types', Calc.TYPES, draft.types) + '</fieldset>' +
       '<p class="form-error small s-high" id="form-error" hidden></p><div class="actions"><button class="btn" type="submit">Сохранить точку</button></div></form></section>';
@@ -184,7 +194,7 @@
     var since = b.sortedAt ? (Date.now() - Date.parse(b.sortedAt)) / 3600000 : null;
     var wait = since !== null && since < 4 ? '<p class="p-flag">После сортировки прошло ' + fmt(since) + ' ч. Синяки проявляются за 4–24 часа: лучше подождать, иначе в отчёте будет пометка.</p>' : '';
     return '<section class="screen">' + topbar('home', S.batch.code) +
-      '<header class="head"><h1 class="title">Срез</h1><p class="sub">Снаружи синяки и гнили часто не видны. Возьмите из пробы не меньше 50 клубней, разрежьте вдоль через центр и положите обе половинки срезом вверх, рядом линейку. Снимайте в первые 2–3 минуты, пока срез не потемнел.</p></header>' + wait +
+      '<header class="head"><h1 class="title">Срез</h1><p class="sub">Снаружи синяки и гнили часто не видны.</p></header><ol class="p-how"><li>Возьмите из пробы не меньше 50 клубней</li><li>Разрежьте вдоль через центр, положите половинки срезом вверх, рядом линейку</li><li>Снимайте в первые 2–3 минуты, пока срез не потемнел</li></ol>' + wait +
       '<section class="card">' + photoBlock(draft.photo, 'Срезы клубней') + '<div id="model-box">' + modelBox() + '</div></section>' +
       '<form class="edit-form mt18" id="slice-form" novalidate><fieldset><legend>Результат</legend><div class="form-grid">' +
       field('Разрезано клубней', 'cut', sl.cut || '', 'number', ' min="0" inputmode="numeric"') + field('Брак внутри, штук', 'defect', sl.defect || '', 'number', ' min="0" inputmode="numeric"') +
@@ -220,8 +230,8 @@
     if (tuber.busy) return '<p class="p-model" role="status">' + (modelReady ? 'Модель смотрит клубень…' : 'Загружаем модель, около 12 МБ. Первый раз это может занять до минуты, потом ответ приходит быстро.') + '</p>';
     if (tuber.error) return '<p class="p-model p-warn"><b>Переснимите.</b> ' + esc(tuber.error) + '</p>';
     var lim = limitsNow(), v = Tuber.verdict(tuber.p, lim), h = HINT[v];
-    return '<div class="p-light ' + h[0] + '" role="status"><span class="small muted">Подсказка модели</span><strong>' + h[1] + '</strong><span class="small">' + (lim.reliable ? h[2] : 'На этом сорте модель путает здоровые клубни с гнилыми. Осматривайте и разрезайте сами.') + '</span></div>' +
-      '<p class="small muted mt18">Что решили вы? В отчёт пойдёт ваш ответ рядом с подсказкой.</p><div class="p-decisions"><button class="btn-line" type="button" data-act="tuber-rot">Это гниль</button><button class="btn-line" type="button" data-act="tuber-fine">Гнили нет</button></div>';
+    return '<div class="p-light p-answer ' + h[0] + '" role="status"><span class="small muted">Подсказка модели</span><strong>' + h[1] + '</strong><span class="small">' + (lim.reliable ? h[2] : 'На этом сорте модель путает здоровые клубни с гнилыми. Осматривайте и разрезайте сами.') + '</span></div>' +
+      '<p class="small muted mt18">Что решили вы? В отчёт пойдёт ваш ответ рядом с подсказкой.</p><div class="p-decisions two"><button class="btn-line" type="button" data-act="tuber-rot">Это гниль</button><button class="btn-line" type="button" data-act="tuber-fine">Гнили нет</button></div>';
   }
   function sampleCard() {
     var lim = limitsNow(), body;
@@ -236,10 +246,10 @@
     if (!modelReady) Tuber.prepare().then(function () { modelReady = true; if (tuber && tuber.busy) redrawTuber(); }, function () { /* The error is shown when a photo is checked. */ });
     var log = S.tubers || [];
     return '<section class="screen">' + topbar('home', S.batch.code) +
-      '<header class="head"><h1 class="title">Проверить клубень</h1><p class="sub">Сомневаетесь в клубне? Положите его на белый лист и снимите сверху целиком. Модель подскажет, похоже ли на гниль. Решаете вы.</p></header>' +
+      '<header class="head"><h1 class="title">Проверить клубень</h1><p class="sub">Положите клубень на белый лист и снимите сверху целиком. Модель подскажет, похоже ли на гниль.</p></header>' +
       '<section class="card" id="tuber-card">' + (tuber && tuber.photo ? '<img class="p-photo p-tuber" src="' + tuber.photo + '" alt="Снимок клубня">' : '<div class="p-photo p-photo-empty">Фото ещё нет</div>') +
-      '<label class="btn-line" style="position:relative">' + (tuber ? 'Снять другой' : 'Снять камерой телефона') + '<input class="p-file" type="file" accept="image/*" capture="environment" data-tuber="1"></label>' +
-      '<label class="btn-text" style="position:relative">Выбрать готовое фото<input class="p-file" type="file" accept="image/*" data-tuber="1"></label>' + tuberHint() + '</section>' + exampleRow() +
+      '<label class="btn p-cam">' + (tuber ? 'Снять другой' : 'Снять камерой телефона') + '<input class="p-file" type="file" accept="image/*" capture="environment" data-tuber="1"></label>' +
+      '<label class="btn-line p-pick">Выбрать готовое фото<input class="p-file" type="file" accept="image/*" data-tuber="1"></label>' + tuberHint() + '</section>' + exampleRow() +
       (log.length ? '<section class="card"><div class="card-head"><h2 class="h2">Проверено клубней</h2><span class="small muted">' + log.length + '</span></div><ul class="p-list">' + log.slice(-5).reverse().map(function (x) { return '<li>Модель: ' + esc(HINT[x.v][1].toLowerCase()) + '. Вы: ' + SAID[x.h] + '.</li>'; }).join('') + '</ul></section>' : '') +
       sampleCard() +
       '<p class="small muted mt18">Лучше всего модель работает на жёлтом картофеле. На мелком красном сорте она часто ошибалась. Паршу, позеленение и внутренние дефекты здесь не определяет. На вердикт по машине подсказка не влияет.</p></section>';
@@ -312,27 +322,30 @@
   function screenRC() {
     var b = S.batch, r = Calc.evaluate(S), prof = r.profile;
     var rows = [['defect', 'Брак'], ['nonstd', 'Нестандарт'], ['offsize', 'Некалибр']].map(function (x) {
+      var LV = { green: 'в норме', yellow: 'на грани', red: 'выше порога' };
       var rule = prof.lights[x[0]], v = r.shares ? r.shares[x[0]] : null, l = r.lights ? r.lights[x[0]] : null;
-      var lim = rule.green === rule.yellow ? 'до ' + fmt(rule.green, 0) + ' %' : 'до ' + fmt(rule.green, 0) + ' / ' + fmt(rule.yellow, 0) + ' %';
-      var how = x[0] === 'offsize' ? 'по массе' : 'по массе' + (r.slice ? ' + срез' : '');
-      return '<tr><td>' + (l ? '<span class="p-dot ' + l + '"></span>' : '') + x[1] + '<br><span class="small muted">' + how + '</span></td><td class="v">' + (v === null ? '—' : pct(v)) + '</td><td>' + lim + '<span class="p-tag">' + SRC[rule.source] + '</span></td></tr>';
+      // The scale ends at 1.5 of the red line; a larger value sticks to the right edge.
+      var top = rule.yellow * 1.5, at = function (n) { return Math.min(100, n / top * 100).toFixed(1) + '%'; };
+      var lim = rule.green === rule.yellow ? 'порог ' + fmt(rule.green, 0) + ' %' : 'норма до ' + fmt(rule.green, 0) + ' %, красный выше ' + fmt(rule.yellow, 0) + ' %';
+      return '<div class="p-metric ' + (l || '') + '"><div class="p-metric-head"><b>' + x[1] + '</b><span class="p-value">' + (v === null ? '—' : pct(v)) + '</span>' + (l ? '<span class="p-badge ' + { green: 'clean', yellow: 'nonstd', red: 'defect' }[l] + '">' + LV[l] + '</span>' : '') + '</div>' +
+        '<div class="p-gauge" aria-hidden="true" style="--g:' + at(rule.green) + ';--y:' + at(rule.yellow) + '">' + (v === null ? '' : '<i style="left:' + at(v) + '"></i>') + '</div><p class="small muted">' + lim + ' <span class="p-tag">' + SRC[rule.source] + '</span></p></div>';
     }).join('');
     var flags = r.flags.map(function (f) { return '<p class="p-flag' + (f.red ? ' red' : '') + '">' + esc(f.text) + '</p>'; }).join('');
     var pic = function (o) { return o && (o.photo || o.photoUrl) || null; };
     var photos = S.plan.filter(function (x) { return pic(S.points[x.n]); }).slice(0, 4).map(function (x) { return '<img class="p-photo" src="' + esc(pic(S.points[x.n])) + '" alt="Лоток, точка ' + x.n + '">'; }).join('') + (pic(S.slice) ? '<img class="p-photo" src="' + esc(pic(S.slice)) + '" alt="Срезы клубней">' : '');
     var decisions = ['Принять', 'Перебрать', 'Заменить паллеты', 'Не везти'];
     var above = r.above === null ? '' : '<p class="small muted mt18">Вероятность, что брака в партии больше ' + fmt(prof.lights.defect.yellow, 0) + ' %: <b>' + fmt(r.above * 100, 0) + ' %</b>. Считается по ' + (r.tubers + r.cut) + ' клубням: чем больше проба, тем точнее.</p>';
-    return '<section class="screen">' + topbar(null, esc(b.rc || 'РЦ')) + (RC_ROOM ? '<p class="small muted">' + esc(syncLine()) + '</p>' : seg('rc')) +
-      '<header class="head"><h1 class="title">Отчёт до выезда машины</h1><p class="sub">' + esc(b.variety || 'Картофель') + ', ' + fmt(b.massT, 0) + ' т, ' + esc(b.supplier) + '. Партия ' + esc(b.code) + '. ' + (b.source === 'storage' ? 'Из хранилища' : 'С поля') + '. ' + esc(b.truck || '') + '</p></header>' +
+    return '<section class="screen p-rc">' + hero(RC_ROOM ? null : 'rc', esc(b.rc || 'РЦ'), 'Отчёт до выезда машины', esc(b.variety || 'Картофель') + ', ' + fmt(b.massT, 0) + ' т, ' + esc(b.supplier),
+        'Партия ' + esc(b.code) + ', ' + (b.source === 'storage' ? 'из хранилища' : 'с поля') + (b.truck ? '. ' + esc(b.truck) : '')) +
       lightCard(r) +
-      '<section class="card"><div class="card-head"><h2 class="h2">Доли по массе пробы</h2><span class="small muted">' + fmt(r.kg) + ' кг, ' + r.tubers + ' клубней</span></div><table class="p-table"><thead><tr><th>Показатель</th><th>Факт</th><th>Порог ' + esc(prof.name) + '</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-      (r.slice ? '<p class="small muted mt18">Срез: ' + r.cut + ' клубней, брак внутри ' + pct(r.slice.defect) + ', нестандарт ' + pct(r.slice.nonstd) + ' по штукам. Перенесено на партию как доля клубней, целых снаружи, но плохих внутри.</p>' : '') +
+      '<section class="card"><h2 class="h2">Доли по массе пробы</h2><p class="small muted">' + fmt(r.kg) + ' кг, ' + r.tubers + ' клубней. Пороги: ' + esc(prof.name) + '</p>' + rows +
+      (r.slice ? '<p class="small muted mt18">Срез учтён: ' + r.cut + ' клубней, брак внутри ' + pct(r.slice.defect) + ', нестандарт ' + pct(r.slice.nonstd) + ' по штукам.</p>' : '') +
       (r.top.length ? '<p class="small mt18">Чаще всего: ' + esc(r.top.join(', ')) + '</p>' : '') + above + '</section>' +
       (flags ? '<section class="card"><h2 class="h2">Флаги</h2>' + flags + '</section>' : '') +
       heatCard(r) + tuberReport() +
       (photos ? '<section class="card"><h2 class="h2">Фото</h2><div class="mt18">' + photos + '</div></section>' : '') +
       '<section class="card"><h2 class="h2">Не проверено удалённо</h2><ul class="p-list"><li>Запах и вкус, в том числе застуженность</li><li>Нитраты и пестициды: по документам поставщика</li><li>Паллеты, из которых не брали пробу</li><li>Синяки от погрузки и дороги: проявятся за 24–48 часов</li><li>Твёрдость и слизь: со слов поставщика</li></ul></section>' +
-      '<section class="card no-print"><h2 class="h2">Решение эксперта РЦ</h2><p class="small muted">' + (r.complete ? 'Проба закончена.' : 'Проба ещё не закончена: решение можно принять, но отчёт предварительный.') + ' Последнее слово за вами.</p><div class="p-decisions">' + decisions.map(function (d) { return '<button class="btn-line" type="button" data-decide="' + d + '" aria-pressed="' + (S.decision === d) + '">' + d + '</button>'; }).join('') + '</div>' +
+      '<section class="card no-print p-decide"><h2 class="h2">Решение эксперта РЦ</h2><p class="small muted">' + (r.complete ? 'Проба закончена.' : 'Проба ещё не закончена: решение можно принять, но отчёт предварительный.') + ' Последнее слово за вами.</p><div class="p-decisions two">' + decisions.map(function (d) { return '<button class="btn-line" type="button" data-decide="' + d + '" aria-pressed="' + (S.decision === d) + '">' + d + '</button>'; }).join('') + '</div>' +
       '<button class="btn-text mt18" type="button" data-act="print">Скачать отчёт PDF</button></section></section>';
   }
 

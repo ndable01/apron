@@ -8,6 +8,7 @@
 - Diamant: https://data.mendeley.com/datasets/4vty9rz7zw
 - A multi-view RGB image dataset of four potato varieties (S. I. Saif, Mst. F. T. Saba, M. S. Kaiser и соавторы): https://data.mendeley.com/datasets/rgn2d2jb7f
 
+Клубень на первом экране (`potato/tuber.webp`) взят из первого датасета: фон убран, цвет чуть осветлён.
 Фото в `potato/examples` взяты из второго датасета, у них обрезаны поля. Сорт BARI Alu 7 (Diamant) из него в обучении не участвовал.
 
 ## Экзамен: сорт, которого модель не видела
