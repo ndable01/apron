@@ -172,7 +172,7 @@
   }
   function verdict(p, lim) { return !lim.reliable ? 'unsure' : p > lim.high ? 'rot' : p >= lim.low ? 'unsure' : 'clear'; }
 
-  var session = null, STORE = 'apron-potato-model', FILES = { js: 'ort.wasm.min.js', mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm', model: 'tuber-v2h.onnx' };
+  var session = null, STORE = 'apron-potato-model', FILES = { js: 'ort.wasm.min.js', mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm', model: 'tuber-v3h.onnx' };
   function script(src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('load')); }; document.head.appendChild(s); }); }
   // One download that gives up when nothing arrives for 15 seconds, so a hung connection does not wait forever.
   async function pull(url) {

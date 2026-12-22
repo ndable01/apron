@@ -8,17 +8,21 @@ scab) is split by shooting time, which is weaker. The number of epochs is fixed 
 Recipe v2 aims at small pale rot: 448 px instead of 320, Diamant rot shown more often, advanced Multi-view rot less often.
 It also scores the Diamant val photos: choose between recipes on val and on held-out varieties, not on the Diamant test.
 
-Usage: python eval/potato_classifier.py <data dir> <fold: asterix|diamant7|lalpakri|final> [epochs=8] [v1|v2]
+Recipe v3 is v2 plus synthetic coarse skin (potato_skin.py) on 60 % of the photos, healthy and rotten alike.
+
+Usage: python eval/potato_classifier.py <data dir> <fold: asterix|diamant7|lalpakri|final> [epochs=8] [v1|v2|v3]
 """
 import json, re, sys, time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import cv2, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from torchvision.models import mobilenet_v3_large, MobileNet_V3_Large_Weights
+from potato_skin import skin
 
 ROOT, FOLD = Path(sys.argv[1]), sys.argv[2]
 EPOCHS = int(sys.argv[3]) if len(sys.argv) > 3 else 8
-V2 = len(sys.argv) > 4 and sys.argv[4] == 'v2'
+V3 = len(sys.argv) > 4 and sys.argv[4] == 'v3'
+V2 = V3 or len(sys.argv) > 4 and sys.argv[4] == 'v2'
 SIZE, DEV, TYPES = 448 if V2 else 320, 'mps', ['парша', 'гниль', 'позеленение', 'механика']
 VARIETY = {'asterix': 'BARI_Alu_25_Asterix', 'diamant7': 'BARI_Alu_7_Diamant', 'lalpakri': 'Lal_Pakri', 'final': None}[FOLD]
 torch.manual_seed(0); np.random.seed(0)
@@ -89,6 +93,7 @@ def prep(x, aug):
         th, sc = r(0, 6.2832), r(1.0, 1.3); flip = (torch.rand(n, device=DEV) < .5).float() * 2 - 1
         M = torch.stack([torch.stack([flip * sc * th.cos(), -sc * th.sin(), r(-.08, .08)], 1), torch.stack([flip * sc * th.sin(), sc * th.cos(), r(-.08, .08)], 1)], 1)
         x = F.grid_sample(x, F.affine_grid(M, x.shape, align_corners=False), align_corners=False)
+        if V3: x = torch.where(torch.rand(n, 1, 1, 1, device=DEV) < .6, skin(x), x)
         # Light and white balance differ between shooting days, and the days differ between classes: hide that cue.
         x = (x * r(.65, 1.4, 1, 1, 1) * r(.85, 1.15, 3, 1, 1)).clamp(0, 1) ** r(.8, 1.25, 1, 1, 1)
         g = x.mean(1, keepdim=True); x = (g + (x - g) * r(.7, 1.3, 1, 1, 1)).clamp(0, 1)
@@ -109,7 +114,7 @@ for ep in range(EPOCHS):
         loss = (F.binary_cross_entropy_with_logits(net(prep(X[j], True)), y.clamp(0) * .94 + .03, reduction='none') * known).sum() / known.sum()
         opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 5.0); opt.step(); sched.step(); tot += loss.item()
     print(f'эпоха {ep + 1}/{EPOCHS} ошибка {tot / steps:.4f} {time.time() - t:.0f} с', flush=True)
-out = ROOT / ('classifier-v2' if V2 else 'classifier'); out.mkdir(exist_ok=True); torch.save(net.state_dict(), out / f'{FOLD}.pt')
+out = ROOT / ('classifier-v3' if V3 else 'classifier-v2' if V2 else 'classifier'); out.mkdir(exist_ok=True); torch.save(net.state_dict(), out / f'{FOLD}.pt')
 
 net.eval(); P = []; del X
 with torch.no_grad():

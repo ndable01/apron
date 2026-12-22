@@ -322,7 +322,7 @@
     clear: ['green', 'Видимых признаков гнили нет', 'Переверните клубень и осмотрите вторую сторону.']
   };
   var SAID = { rot: 'подтвердил гниль', fine: 'отметил, что гнили нет' };
-  var EXAMPLES = ['zdorovyy-1', 'gnil-legkaya', 'ne-uverena', 'gnil-srednyaya', 'zdorovyy-2', 'zdorovyy-gryaznyy'];
+  var EXAMPLES = ['zdorovyy-1', 'gnil-legkaya', 'somnenie', 'gnil-srednyaya', 'zdorovyy-2', 'zdorovyy-gryaznyy'];
   function exampleRow() {
     return '<div class="p-examples" role="group" aria-label="Фото для примера">' + EXAMPLES.map(function (n, i) { return '<button type="button" data-example="' + n + '" aria-pressed="' + !!(tuber && tuber.example === n) + '"><img src="examples/' + n + '.jpg" alt="Фото ' + (i + 1) + '"></button>'; }).join('') + '</div>' +
       '<p class="small muted p-source">Фото: <a class="text-link" href="https://data.mendeley.com/datasets/rgn2d2jb7f" target="_blank" rel="noopener">открытый датасет</a>, CC BY 4.0, поля обрезаны</p>';
