@@ -29,7 +29,7 @@
     return last === 'demo' ? stored(DEMO) : last === 'work' || last === null ? old : null;
   }
   function openBatch(state) {
-    S = state; draft = tuber = sample = change = null; lastId = S && S.lastId || null; syncState = 'off'; uploading = {};
+    S = state; draft = tuber = sample = change = null; lastId = S && S.lastId || null; syncState = 'off'; uploading = {}; unsent = false; tries = 0;
     put(OPEN, S ? S.demo ? 'demo' : 'work' : '');
     if (S) { save(); if (S.demo) warm(); }
   }
@@ -542,13 +542,15 @@
   var sent = null, stale = false, signed = null;
   function sign(x) { return JSON.stringify([x.batch.profile, x.batch.tempC, x.flags, x.slice.cut, x.slice.defect, x.slice.nonstd, x.plan.map(function (p) { var o = x.points[p.n] || {}; return [o.kg, o.defectKg, o.nonstdKg, o.offsizeKg, o.defectCount, o.nonstdCount, o.labelPallet || null]; })]); }
   var NTFY = 'https://ntfy.sh', syncState = 'off', lastId = S && S.lastId || null, pubTimer = null, uploading = {};
+  // unsent: the supplier's report has not reached the service yet. Reading can work while sending is refused.
+  var unsent = false, tries = 0;
   function newRoom() { var c = 'abcdefghjkmnpqrstuvwxyz23456789', r = 'apron-'; for (var i = 0; i < 10; i++) r += c[Math.floor(Math.random() * c.length)]; return r; }
   function room() { return RC_ROOM || (S && S.room) || null; }
   function rcLink() { return location.origin + location.pathname + '?role=rc&room=' + encodeURIComponent(S.room); }
-  function syncLine() { return syncState === 'online' ? 'На связи с ' + (RC_ROOM ? 'поставщиком' : 'РЦ') : syncState === 'offline' ? 'Нет связи, повторяем' : 'Подключаемся…'; }
+  function syncLine() { return unsent && !RC_ROOM ? 'Отчёт не отправлен' : syncState === 'online' ? 'На связи с ' + (RC_ROOM ? 'поставщиком' : 'РЦ') : syncState === 'offline' ? 'Нет связи, повторяем' : 'Подключаемся…'; }
   function shareCard() {
     if (!S.room) return '<section class="card no-print"><h2 class="h2">Отправить в РЦ</h2><p class="small muted">РЦ увидит отчёт на своём устройстве и пришлёт решение сюда. Данные идут через открытый сервис ntfy.sh: в них нет ничего, кроме этой партии.</p><button class="btn-line mt18" type="button" data-act="share">Создать ссылку для РЦ</button></section>';
-    return '<section class="card no-print"><div class="card-head"><h2 class="h2">Ссылка для РЦ</h2><span class="small muted">' + esc(syncLine()) + '</span></div><p class="small" style="overflow-wrap:anywhere">' + esc(rcLink()) + '</p><button class="btn-line mt18" type="button" data-act="copy-link">Скопировать ссылку</button>' + (S.decision ? '<p class="small mt18">Решение РЦ: <b>' + esc(S.decision) + '</b></p>' : '') + '</section>';
+    return '<section class="card no-print"><div class="card-head"><h2 class="h2">Ссылка для РЦ</h2><span class="small muted">' + esc(syncLine()) + '</span></div><p class="small" style="overflow-wrap:anywhere">' + esc(rcLink()) + '</p>' + (unsent ? '<p class="p-flag">Сервис обмена не принял отчёт, по ссылке РЦ его пока не увидит. Повторяем сами. Показать отчёт можно здесь, на вкладке «Отчёт РЦ».</p>' : '') + '<button class="btn-line mt18" type="button" data-act="copy-link">Скопировать ссылку</button>' + (S.decision ? '<p class="small mt18">Решение РЦ: <b>' + esc(S.decision) + '</b></p>' : '') + '</section>';
   }
   async function post(obj) {
     try { var res = await fetch(NTFY + '/' + room(), { method: 'POST', body: JSON.stringify(obj) }); syncState = res.ok ? 'online' : 'offline'; return res.ok; }
@@ -577,7 +579,7 @@
     finally { uploading[name] = false; }
     return false;
   }
-  function schedulePublish() {
+  function schedulePublish(wait) {
     clearTimeout(pubTimer);
     if (!S || !S.room) return;
     var me = S;
@@ -588,9 +590,11 @@
       fresh = (await uploadPhoto(me.slice, 'srez')) || fresh;
       if (S !== me) return;
       if (fresh) put(keyOf(me), JSON.stringify(me));
-      await post(snapshot());
-      refreshShare();
-    }, 800);
+      var ok = await post(snapshot());
+      if (S !== me) return;
+      unsent = !ok; tries = ok ? 0 : tries + 1; refreshShare();
+      if (!ok) schedulePublish(Math.min(60000, 4000 * Math.pow(2, tries)));
+    }, wait || 800);
   }
   function refreshShare() { if (!RC_ROOM && location.hash.slice(1) === 'home' || (!RC_ROOM && !location.hash)) render(true); }
   async function readSnap(m) {
