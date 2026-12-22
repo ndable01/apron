@@ -1,0 +1,175 @@
+// Apron, potato: one tuber on a plain sheet. Cut it out, ask the local model about rot, give a hint.
+// The model runs in the browser (onnxruntime-web, MIT); the photo does not leave the device.
+(function (root, factory) {
+  'use strict';
+  var api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.PotatoTuber = api;
+})(typeof window !== 'undefined' ? window : globalThis, function () {
+  'use strict';
+  var SIZE = 448, WORK = 256, ROT = 1;
+  // Below LOW: no suspicion. From HIGH: looks like rot. Between: not sure. See eval/potato_tuber_app.py.
+  var LOW = 0.3, HIGH = 0.8, SAMPLE = 40, UNRELIABLE = 0.9;
+
+  // Area average for shrinking, bilinear for enlarging: the same resampling as in training.
+  function resize(src, w, h, ch, W, H) {
+    var out = new Float32Array(W * H * ch), sx = w / W, sy = h / H, x, y, c;
+    function axis(n, N, s) {
+      var list = [];
+      for (var i = 0; i < N; i++) {
+        var idx = [], wt = [];
+        if (s > 1) {
+          var a = i * s, b = Math.min(n, a + s);
+          for (var k = Math.floor(a); k < Math.ceil(b - 1e-9); k++) { var part = Math.min(b, k + 1) - Math.max(a, k); if (part > 0) { idx.push(k); wt.push(part / (b - a)); } }
+        } else {
+          var f = (i + 0.5) * s - 0.5, lo = Math.floor(f), t = f - lo;
+          idx = [Math.max(0, Math.min(n - 1, lo)), Math.max(0, Math.min(n - 1, lo + 1))]; wt = [1 - t, t];
+        }
+        list.push([idx, wt]);
+      }
+      return list;
+    }
+    var ax = axis(w, W, sx), ay = axis(h, H, sy), tmp = new Float32Array(W * h * ch);
+    for (y = 0; y < h; y++) for (x = 0; x < W; x++) for (c = 0; c < ch; c++) {
+      var v = 0, p = ax[x]; for (var i = 0; i < p[0].length; i++) v += src[(y * w + p[0][i]) * ch + c] * p[1][i];
+      tmp[(y * W + x) * ch + c] = v;
+    }
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) for (c = 0; c < ch; c++) {
+      var u = 0, q = ay[y]; for (var j = 0; j < q[0].length; j++) u += tmp[(q[0][j] * W + x) * ch + c] * q[1][j];
+      out[(y * W + x) * ch + c] = u;
+    }
+    return out;
+  }
+  function lab(r, g, b) {
+    function lin(v) { v /= 255; return v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92; }
+    function f(t) { return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; }
+    r = lin(r); g = lin(g); b = lin(b);
+    var X = f((0.412453 * r + 0.35758 * g + 0.180423 * b) / 0.950456), Y = f(0.212671 * r + 0.71516 * g + 0.072169 * b), Z = f((0.019334 * r + 0.119193 * g + 0.950227 * b) / 1.088754);
+    return [(116 * Y - 16) * 2.55, 500 * (X - Y) + 128, 200 * (Y - Z) + 128];
+  }
+  function median(list) { list.sort(function (a, b) { return a - b; }); return list[list.length >> 1]; }
+  function otsu(score, max) {
+    var hist = new Float64Array(256), n = score.length, sum = 0, i;
+    for (i = 0; i < n; i++) { var b = Math.min(255, Math.round(score[i] / max * 255)); hist[b]++; sum += b; }
+    var w = 0, s = 0, best = -1, at = 0;
+    for (i = 0; i < 256; i++) {
+      w += hist[i]; s += i * hist[i]; if (!w || w === n) continue;
+      var d = s / w - (sum - s) / (n - w), v = w * (n - w) * d * d; if (v > best) { best = v; at = i; }
+    }
+    return at / 255 * max;
+  }
+  // Erosion or dilation with a disc of radius 3.
+  function morph(m, w, h, grow) {
+    var out = new Uint8Array(m.length), R = 3;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var v = grow ? 0 : 1;
+      for (var dy = -R; dy <= R && v !== (grow ? 1 : 0); dy++) for (var dx = -R; dx <= R; dx++) {
+        if (dx * dx + dy * dy > 10) continue;
+        var X = x + dx, Y = y + dy, q = X >= 0 && Y >= 0 && X < w && Y < h ? m[Y * w + X] : 0;
+        if (grow ? q : !q) { v = grow ? 1 : 0; break; }
+      }
+      out[y * w + x] = v;
+    }
+    return out;
+  }
+  function flood(m, w, h, start, want, mark, id) {
+    var stack = [start], n = 0, sx = 0, sy = 0; mark[start] = id;
+    while (stack.length) {
+      var i = stack.pop(), x = i % w, y = (i - x) / w; n++; sx += x; sy += y;
+      if (x > 0 && !mark[i - 1] && m[i - 1] === want) { mark[i - 1] = id; stack.push(i - 1); }
+      if (x < w - 1 && !mark[i + 1] && m[i + 1] === want) { mark[i + 1] = id; stack.push(i + 1); }
+      if (y > 0 && !mark[i - w] && m[i - w] === want) { mark[i - w] = id; stack.push(i - w); }
+      if (y < h - 1 && !mark[i + w] && m[i + w] === want) { mark[i + w] = id; stack.push(i + w); }
+    }
+    return { n: n, x: sx / n, y: sy / n };
+  }
+  function hull(points) {
+    points.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    function half(list) { var o = []; list.forEach(function (p) { while (o.length > 1) { var a = o[o.length - 2], b = o[o.length - 1]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break; o.pop(); } o.push(p); }); o.pop(); return o; }
+    return half(points).concat(half(points.slice().reverse()));
+  }
+
+  // rgba: Uint8ClampedArray of the photo. Returns the model input or the reason to take the photo again.
+  function cutout(rgba, W, H) {
+    var rgb = new Float32Array(W * H * 3), i, k, x, y;
+    for (i = 0; i < W * H; i++) { rgb[i * 3] = rgba[i * 4]; rgb[i * 3 + 1] = rgba[i * 4 + 1]; rgb[i * 3 + 2] = rgba[i * 4 + 2]; }
+    var s = WORK / Math.max(W, H), w = Math.max(8, Math.round(W * s)), h = Math.max(8, Math.round(H * s)), sm = resize(rgb, W, H, 3, w, h), L = new Float32Array(w * h * 3);
+    for (i = 0; i < w * h; i++) { var c = lab(sm[i * 3], sm[i * 3 + 1], sm[i * 3 + 2]); L[i * 3] = c[0]; L[i * 3 + 1] = c[1]; L[i * 3 + 2] = c[2]; }
+    var b = Math.max(4, Math.floor(0.05 * Math.min(w, h))), edge = [[], [], []];
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) if (x < b || y < b || x >= w - b || y >= h - b) for (k = 0; k < 3; k++) edge[k].push(L[(y * w + x) * 3 + k]);
+    var med = edge.map(median), sd = edge.map(function (e, n) { return e.reduce(function (a, v) { return a + Math.abs(v - med[n]); }, 0) / e.length + 3; });
+    var score = new Float32Array(w * h), max = 1e-6;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      i = y * w + x;
+      var d0 = (L[i * 3] - med[0]) / sd[0], d1 = (L[i * 3 + 1] - med[1]) / sd[1], d2 = (L[i * 3 + 2] - med[2]) / sd[2];
+      var r = Math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2));
+      score[i] = Math.sqrt(0.35 * d0 * d0 + d1 * d1 + d2 * d2) * Math.max(0, Math.min(1, 1.3 - r)); if (score[i] > max) max = score[i];
+    }
+    var t = otsu(score, max), m = new Uint8Array(w * h);
+    for (i = 0; i < w * h; i++) m[i] = score[i] > t ? 1 : 0;
+    m = morph(morph(m, w, h, false), w, h, true);
+    var mark = new Int32Array(w * h), best = null, id = 0;
+    for (i = 0; i < w * h; i++) if (m[i] && !mark[i]) {
+      var part = flood(m, w, h, i, 1, mark, ++id); part.id = id; part.rank = part.n * (1.5 - Math.hypot((part.x - w / 2) / w, (part.y - h / 2) / h));
+      if (!best || part.rank > best.rank) best = part;
+    }
+    if (!best) return { ok: false, issue: 'Клубень не виден. Положите его на чистый лист бумаги.' };
+    var f = new Uint8Array(w * h), pts = [], touch = 0, area = 0;
+    for (i = 0; i < w * h; i++) f[i] = mark[i] === best.id ? 1 : 0;
+    // Dark rot spots may look like background: fill the holes inside the outline.
+    var out = new Int32Array(w * h);
+    for (x = 0; x < w; x++) [x, (h - 1) * w + x].forEach(function (q) { if (!f[q] && !out[q]) flood(f, w, h, q, 0, out, 1); });
+    for (y = 0; y < h; y++) [y * w, y * w + w - 1].forEach(function (q) { if (!f[q] && !out[q]) flood(f, w, h, q, 0, out, 1); });
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      i = y * w + x; f[i] = out[i] ? 0 : 1; if (!f[i]) continue;
+      area++; pts.push([x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]); if (x < 2 || y < 2 || x > w - 3 || y > h - 3) touch++;
+    }
+    var H2 = hull(pts), ha = 0; for (i = 0; i < H2.length; i++) { var p = H2[i], q2 = H2[(i + 1) % H2.length]; ha += p[0] * q2[1] - q2[0] * p[1]; }
+    var share = area / (w * h), solid = area / Math.max(1, Math.abs(ha) / 2);
+    if (share < 0.03) return { ok: false, issue: 'Клубень слишком мелкий на фото. Снимите ближе.' };
+    if (share > 0.8 || touch > 0.15 * (w + h)) return { ok: false, issue: 'Клубень не помещается в кадр. Отойдите чуть дальше.' };
+    if (solid < 0.85) return { ok: false, issue: 'Не удалось отделить клубень от фона. Нужен один клубень на ровном листе, без тени и лишних предметов.' };
+    // Full-size mask, crop, then 448x448 on black as in training.
+    var F = resize(Float32Array.from(f), w, h, 1, W, H), x0 = W, x1 = 0, y0 = H, y1 = 0;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (F[y * W + x] > 0.5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    var cw = x1 - x0 + 1, ch = y1 - y0 + 1, crop = new Float32Array(cw * ch * 3);
+    for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) if (F[(y + y0) * W + x + x0] > 0.5) for (k = 0; k < 3; k++) crop[(y * cw + x) * 3 + k] = rgb[((y + y0) * W + x + x0) * 3 + k];
+    var z = (SIZE - 16) / Math.max(cw, ch), nw = Math.round(cw * z), nh = Math.round(ch * z), small = resize(crop, cw, ch, 3, nw, nh);
+    var data = new Float32Array(SIZE * SIZE * 3), ox = (SIZE - nw) >> 1, oy = (SIZE - nh) >> 1;
+    for (y = 0; y < nh; y++) for (x = 0; x < nw; x++) for (k = 0; k < 3; k++) data[((y + oy) * SIZE + x + ox) * 3 + k] = Math.round(small[(y * nw + x) * 3 + k]);
+    return { ok: true, data: data, share: share, solid: solid };
+  }
+
+  // healthy: model scores of tubers the supplier called healthy in this batch.
+  // 95 % of them must stay below the "rot" line. If even healthy ones score high, the hint is useless for this variety.
+  function limits(healthy) {
+    var n = healthy ? healthy.length : 0;
+    if (n < SAMPLE) return { low: LOW, high: HIGH, n: n, tuned: false, reliable: true };
+    var s = healthy.slice().sort(function (a, b) { return a - b; }), q = s[Math.ceil(0.95 * n) - 1];
+    var high = Math.max(0.5, q);
+    return { low: Math.min(LOW, high), high: high, n: n, tuned: true, reliable: q < UNRELIABLE };
+  }
+  function verdict(p, lim) { return !lim.reliable ? 'unsure' : p > lim.high ? 'rot' : p >= lim.low ? 'unsure' : 'clear'; }
+
+  var session = null;
+  function script(src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('load')); }; document.head.appendChild(s); }); }
+  function prepare() {
+    if (session) return session;
+    session = (async function () {
+      var base = new URL('tuber/', document.baseURI).href;
+      if (!window.ort) await script(base + 'ort.wasm.min.js');
+      // GitHub Pages sends no isolation headers, so threads are unavailable there.
+      window.ort.env.wasm.numThreads = 1; window.ort.env.wasm.wasmPaths = base;
+      return window.ort.InferenceSession.create(base + 'tuber-v2.onnx', { executionProviders: ['wasm'] });
+    })();
+    session.catch(function () { session = null; });
+    return session;
+  }
+  async function check(canvas) {
+    var img = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height), c = cutout(img.data, canvas.width, canvas.height);
+    if (!c.ok) return c;
+    var s = await prepare(), res = await s.run({ photo: new window.ort.Tensor('float32', c.data, [1, SIZE, SIZE, 3]) });
+    return { ok: true, p: res.p.data[ROT], data: c.data };
+  }
+  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, limits: limits, verdict: verdict, prepare: prepare, check: check };
+});

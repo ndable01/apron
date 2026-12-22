@@ -65,3 +65,10 @@
 .p-warn { background: var(--warn-bg); }
 .p-bad { background: var(--bad-bg); color: var(--bad); }
 .p-bad .text-link { color: var(--text); font-size: 13px; text-align: left; }
+.p-tuber { object-fit: contain; }
+.p-file:focus-visible { outline: none; }
+label:has(.p-file:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
+label.btn-text { display: block; text-align: center; }
+.p-examples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
+.p-examples button { padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--fill); }
+.p-examples img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; }

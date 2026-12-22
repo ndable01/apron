@@ -2,7 +2,7 @@
 // Apron plans the sample, counts shares by mass and shows the traffic light for the distribution centre.
 (function () {
   'use strict';
-  var Calc = window.PotatoCalc;
+  var Calc = window.PotatoCalc, Tuber = window.PotatoTuber;
   var KEY = 'apron-potato-v1';
   var app = document.getElementById('app');
   var PARAMS = new URLSearchParams(location.search);
@@ -47,7 +47,7 @@
   function screenStart() {
     return '<section class="screen">' + topbar() +
       '<header class="head"><h1 class="title">Проверка картофеля перед отгрузкой</h1><p class="sub">Поставщик отбирает пробу по плану Apron, взвешивает и отмечает клубни, режет часть пробы. Apron считает доли по массе и показывает светофор. Решение принимает эксперт распределительного центра (РЦ) сети.</p></header>' +
-      '<p class="note">Сырая версия без модели: все отметки ставит поставщик вручную, и это видно в отчёте.</p>' +
+      '<p class="note">Отметки по пробе подтверждает поставщик. Отдельный клубень можно проверить на гниль: модель подсказывает, решает человек.</p>' +
       '<div class="grow"></div><div class="actions mt18"><button class="btn" type="button" data-act="example">Открыть пример: 9 из 10 точек</button><button class="btn-line" type="button" data-go="form">Новая партия</button></div></section>';
   }
 
@@ -108,7 +108,7 @@
       stepRow(2, 'Срез', 'Не меньше ' + Calc.SAMPLE.slice + ' клубней, не раньше чем через 4 часа после сортировки', 'Разрезано ' + (sl.cut || 0) + ' из ' + Calc.SAMPLE.slice + (sinceSort !== null ? '. После сортировки прошло ' + fmt(sinceSort, 0) + ' ч' : ''), (sl.cut || 0) >= Calc.SAMPLE.slice, 'slice') +
       stepRow(3, 'Погрузка', 'Температура клубней щупом и признаки карантина', b.tempC !== null && b.tempC !== undefined ? 'Клубни ' + fmt(b.tempC) + ' °C' : 'Не измерено', b.tempC !== null && b.tempC !== undefined, 'load') +
       stepRow(4, 'Отчёт для РЦ', 'Светофор, доли по массе и тепловая карта', S.decision ? 'Решение РЦ: ' + esc(S.decision) : 'Ждёт решения РЦ', !!S.decision, 'rc') +
-      '</div>' + shareCard() + heatCard(r) +
+      '</div><button class="btn-line mt18 no-print" type="button" data-go="tuber">Проверить один клубень на гниль</button>' + shareCard() + heatCard(r) +
       '<div class="actions mt18 no-print"><button class="btn-text muted" type="button" data-act="reset">Начать новую партию</button></div></section>';
   }
 
@@ -201,6 +201,98 @@
     S.decision = null; draft = null; save(); toast('Срез сохранён'); go('home');
   }
 
+  // ---------- One tuber close up: a local hint about rot, the person decides ----------
+  var tuber = null, sample = null;
+  var HINT = {
+    rot: ['red', 'Похоже на гниль, проверьте', 'Осмотрите пятно, нажмите пальцем, при сомнении разрежьте.'],
+    unsure: ['yellow', 'Не уверена', 'Переснимите при ровном свете или разрежьте клубень.'],
+    clear: ['green', 'Признаков гнили не видно', 'Это подсказка только про гниль и только по видимой стороне. Переверните клубень и проверьте ещё раз.']
+  };
+  var SAID = { rot: 'гниль', fine: 'гнили нет' };
+  var EXAMPLES = ['zdorovyy-1', 'gnil-legkaya', 'ne-uverena-2', 'gnil-srednyaya', 'zdorovyy-2', 'ne-uverena-1'];
+  function exampleRow() {
+    return '<section class="card"><h2 class="h2">Нет картошки под рукой?</h2><p class="small muted">Нажмите на фото: модель проверит его по-настоящему.</p><div class="p-examples">' + EXAMPLES.map(function (n, i) { return '<button type="button" data-example="' + n + '"><img src="examples/' + n + '.jpg" alt="Пример ' + (i + 1) + '" loading="lazy"></button>'; }).join('') + '</div>' +
+      '<p class="small muted">Фото: <a class="text-link" href="https://data.mendeley.com/datasets/rgn2d2jb7f" target="_blank" rel="noopener">открытый датасет</a>, CC BY 4.0, поля обрезаны.</p></section>';
+  }
+  function limitsNow() { return Tuber.limits(S.healthy || []); }
+  function tuberHint() {
+    if (!tuber) return '<p class="small muted mt18">Фото не отправляется в интернет: модель работает на этом устройстве. Первый раз она загружается дольше, около 32 МБ.</p>';
+    if (tuber.busy) return '<p class="p-model" role="status">Модель смотрит клубень…</p>';
+    if (tuber.error) return '<p class="p-model p-warn"><b>Переснимите.</b> ' + esc(tuber.error) + '</p>';
+    var lim = limitsNow(), v = Tuber.verdict(tuber.p, lim), h = HINT[v];
+    return '<div class="p-light ' + h[0] + '" role="status"><span class="small muted">Подсказка модели</span><strong>' + h[1] + '</strong><span class="small">' + (lim.reliable ? h[2] : 'На этом сорте модель путает здоровые клубни с гнилыми. Осматривайте и разрезайте сами.') + '</span></div>' +
+      '<p class="small muted mt18">Что решили вы? В отчёт пойдёт ваш ответ рядом с подсказкой.</p><div class="p-decisions"><button class="btn-line" type="button" data-act="tuber-rot">Это гниль</button><button class="btn-line" type="button" data-act="tuber-fine">Гнили нет</button></div>';
+  }
+  function sampleCard() {
+    var lim = limitsNow(), body;
+    if (sample) body = '<p class="small" role="status">Обработано ' + sample.done + ' из ' + sample.total + '…</p>';
+    else if (!lim.tuned) body = '<p class="small muted">Снимите ' + Tuber.SAMPLE + ' клубней, в которых вы уверены, каждый на отдельном фото. Модель привыкнет к сорту и свету.' + (lim.n ? ' Уже есть ' + lim.n + '.' : '') + '</p>';
+    else if (lim.reliable) body = '<p class="small">Настроено по ' + lim.n + ' здоровым клубням этой партии.</p>';
+    else body = '<p class="p-flag">На этом сорте модель ненадёжна: даже здоровые клубни она принимает за гнилые. Подсказка отключена, осматривайте клубни сами.</p>';
+    return '<section class="card"><h2 class="h2">Настройка под партию</h2><div class="mt18">' + body + '</div>' +
+      (sample ? '' : '<label class="btn-line mt18" style="position:relative">Добавить фото здоровых<input class="p-file" type="file" accept="image/*" multiple data-sample="1"></label>' + (lim.n ? '<button class="btn-text muted" type="button" data-act="sample-reset">Сбросить настройку</button>' : '')) + '</section>';
+  }
+  function screenTuber() {
+    Tuber.prepare().catch(function () { /* The error is shown when a photo is checked. */ });
+    var log = S.tubers || [];
+    return '<section class="screen">' + topbar('home', S.batch.code) +
+      '<header class="head"><h1 class="title">Проверить клубень</h1><p class="sub">Сомневаетесь в клубне? Положите его на белый лист и снимите сверху целиком. Модель подскажет, похоже ли на гниль. Решаете вы.</p></header>' +
+      '<section class="card" id="tuber-card">' + (tuber && tuber.photo ? '<img class="p-photo p-tuber" src="' + tuber.photo + '" alt="Снимок клубня">' : '<div class="p-photo p-photo-empty">Фото ещё нет</div>') +
+      '<label class="btn-line" style="position:relative">' + (tuber ? 'Снять другой' : 'Снять камерой телефона') + '<input class="p-file" type="file" accept="image/*" capture="environment" data-tuber="1"></label>' +
+      '<label class="btn-text" style="position:relative">Выбрать готовое фото<input class="p-file" type="file" accept="image/*" data-tuber="1"></label>' + tuberHint() + '</section>' + exampleRow() +
+      (log.length ? '<section class="card"><div class="card-head"><h2 class="h2">Проверено клубней</h2><span class="small muted">' + log.length + '</span></div><ul class="p-list">' + log.slice(-5).reverse().map(function (x) { return '<li>Модель: ' + esc(HINT[x.v][1].toLowerCase()) + '. Вы: ' + SAID[x.h] + '.</li>'; }).join('') + '</ul></section>' : '') +
+      sampleCard() +
+      '<p class="small muted mt18">Лучше всего модель работает на жёлтом картофеле. На мелком красном сорте она часто ошибалась. Паршу, позеленение и внутренние дефекты здесь не определяет. На вердикт по машине подсказка не влияет.</p></section>';
+  }
+  async function photoCanvas(file) {
+    var url = URL.createObjectURL(file);
+    try {
+      var img = new Image(); img.src = url; await img.decode();
+      var k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      var g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+      return c;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  // Redraw in place: keep the scroll position so that the answer appears where the person is looking.
+  function redrawTuber() { if (location.hash === '#tuber') { var y = window.scrollY; app.innerHTML = screenTuber(); window.scrollTo(0, y); } }
+  async function checkTuber(file) {
+    var mine = tuber = { busy: true, photo: null };
+    redrawTuber();
+    try {
+      var c = await photoCanvas(file); mine.photo = c.toDataURL('image/jpeg', 0.8); redrawTuber();
+      await new Promise(function (ok) { setTimeout(ok, 30); });
+      var r = await Tuber.check(c); if (r.ok) mine.p = r.p; else mine.error = r.issue;
+    } catch (e) { mine.error = mine.photo ? 'Модель не загрузилась. Проверьте связь и попробуйте ещё раз.' : 'Не удалось прочитать фото.'; }
+    mine.busy = false;
+    if (tuber === mine) redrawTuber();
+  }
+  async function addSample(files) {
+    var batch = S, bad = 0; sample = { done: 0, total: files.length }; redrawTuber();
+    for (var i = 0; i < files.length; i++) {
+      try { var r = await Tuber.check(await photoCanvas(files[i])); if (r.ok) (batch.healthy = batch.healthy || []).push(Math.round(r.p * 1e4) / 1e4); else bad++; } catch (e) { bad++; }
+      sample.done++; redrawTuber(); await new Promise(function (ok) { setTimeout(ok, 0); });
+    }
+    sample = null; if (S !== batch) return;
+    batch.healthy = (batch.healthy || []).slice(-200); save(); redrawTuber();
+    if (bad) toast('Не подошло фото: ' + bad + '. Нужен один клубень на ровном листе');
+  }
+  function saveTuber(h) {
+    if (!tuber || typeof tuber.p !== 'number') return;
+    S.tubers = (S.tubers || []).concat({ v: Tuber.verdict(tuber.p, limitsNow()), h: h, ts: Date.now() }).slice(-60);
+    tuber = null; save(); toast('Записано: ' + SAID[h]); render();
+  }
+  function tuberReport() {
+    // At the distribution centre this comes from the network: trust only known values.
+    var log = (Array.isArray(S.tubers) ? S.tubers : []).filter(function (x) { return x && HINT.hasOwnProperty(x.v) && SAID.hasOwnProperty(x.h); });
+    if (!log.length) return '';
+    var n = function (f) { return log.filter(f).length; }, missed = n(function (x) { return x.v === 'clear' && x.h === 'rot'; });
+    return '<section class="card"><div class="card-head"><h2 class="h2">Клубни крупным планом</h2><span class="small muted">' + log.length + '</span></div><table class="p-table"><tbody>' +
+      '<tr><td>Модель: похоже на гниль</td><td class="v">' + n(function (x) { return x.v === 'rot'; }) + '</td></tr><tr><td>Модель не уверена</td><td class="v">' + n(function (x) { return x.v === 'unsure'; }) + '</td></tr>' +
+      '<tr><td>Поставщик подтвердил гниль</td><td class="v">' + n(function (x) { return x.h === 'rot'; }) + '</td></tr></tbody></table>' +
+      (missed ? '<p class="small mt18">Из них модель не заметила: ' + missed + '</p>' : '') + '<p class="small muted mt18">Выборочные клубни, а не проба: в доли и светофор они не входят.</p></section>';
+  }
+
   function screenLoad() {
     var b = S.batch, f = S.flags, prof = Calc.PROFILES[b.profile];
     function box(name, text) { return '<label class="check-label"><input type="checkbox" name="' + name + '"' + (f[name] ? ' checked' : '') + '> ' + text + '</label>'; }
@@ -237,7 +329,7 @@
       (r.slice ? '<p class="small muted mt18">Срез: ' + r.cut + ' клубней, брак внутри ' + pct(r.slice.defect) + ', нестандарт ' + pct(r.slice.nonstd) + ' по штукам. Перенесено на партию как доля клубней, целых снаружи, но плохих внутри.</p>' : '') +
       (r.top.length ? '<p class="small mt18">Чаще всего: ' + esc(r.top.join(', ')) + '</p>' : '') + above + '</section>' +
       (flags ? '<section class="card"><h2 class="h2">Флаги</h2>' + flags + '</section>' : '') +
-      heatCard(r) +
+      heatCard(r) + tuberReport() +
       (photos ? '<section class="card"><h2 class="h2">Фото</h2><div class="mt18">' + photos + '</div></section>' : '') +
       '<section class="card"><h2 class="h2">Не проверено удалённо</h2><ul class="p-list"><li>Запах и вкус, в том числе застуженность</li><li>Нитраты и пестициды: по документам поставщика</li><li>Паллеты, из которых не брали пробу</li><li>Синяки от погрузки и дороги: проявятся за 24–48 часов</li><li>Твёрдость и слизь: со слов поставщика</li></ul></section>' +
       '<section class="card no-print"><h2 class="h2">Решение эксперта РЦ</h2><p class="small muted">' + (r.complete ? 'Проба закончена.' : 'Проба ещё не закончена: решение можно принять, но отчёт предварительный.') + ' Последнее слово за вами.</p><div class="p-decisions">' + decisions.map(function (d) { return '<button class="btn-line" type="button" data-decide="' + d + '" aria-pressed="' + (S.decision === d) + '">' + d + '</button>'; }).join('') + '</div>' +
@@ -320,7 +412,7 @@
   }
   function snapshot() {
     var pts = {}; Object.keys(S.points).forEach(function (k) { pts[k] = slim(S.points[k]); });
-    return { t: 'snap', ts: Date.now(), s: { v: 1, batch: S.batch, plan: S.plan, points: pts, slice: slim(S.slice), flags: S.flags, decision: S.decision } };
+    return { t: 'snap', ts: Date.now(), s: { v: 1, batch: S.batch, plan: S.plan, points: pts, slice: slim(S.slice), flags: S.flags, decision: S.decision, tubers: S.tubers || [] } };
   }
   async function uploadPhoto(o, name) {
     if (!o || !o.photo || o.photoUrl || uploading[name]) return false;
@@ -391,7 +483,8 @@
     if (!S && route !== 'form') route = 'start';
     var m = route.match(/^point-(\d+)$/);
     if (!m && !(route === 'slice') && draft) draft = null;
-    app.innerHTML = route === 'start' ? screenStart() : route === 'form' ? screenForm() : route === 'plan' ? screenPlan() : m ? screenPoint(Number(m[1])) : route === 'slice' ? screenSlice() : route === 'load' ? screenLoad() : route === 'rc' ? screenRC() : screenHome();
+    if (route !== 'tuber') tuber = null;
+    app.innerHTML = route === 'start' ? screenStart() : route === 'form' ? screenForm() : route === 'plan' ? screenPlan() : m ? screenPoint(Number(m[1])) : route === 'slice' ? screenSlice() : route === 'load' ? screenLoad() : route === 'tuber' ? screenTuber() : route === 'rc' ? screenRC() : screenHome();
     window.scrollTo(0, 0);
     var h = app.querySelector('h1'); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
   }
@@ -406,9 +499,13 @@
     } finally { URL.revokeObjectURL(url); }
   }
   app.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-go],[data-act],[data-chip],[data-decide]');
+    var t = e.target.closest('[data-go],[data-act],[data-chip],[data-decide],[data-example]');
     if (!t) return;
     if (t.dataset.go) { go(t.dataset.go); return; }
+    if (t.dataset.example) {
+      fetch('examples/' + t.dataset.example + '.jpg').then(function (res) { if (!res.ok) throw new Error('example'); return res.blob(); }).then(function (b) { window.scrollTo(0, 0); return checkTuber(b); }).catch(function () { toast('Пример не загрузился, проверьте связь'); });
+      return;
+    }
     if (t.dataset.chip) { var on = t.getAttribute('aria-pressed') !== 'true'; t.setAttribute('aria-pressed', String(on)); var list = draft.types, i = list.indexOf(t.dataset.chip); if (on && i < 0) list.push(t.dataset.chip); if (!on && i >= 0) list.splice(i, 1); return; }
     if (t.dataset.decide) {
       S.decision = t.dataset.decide;
@@ -422,9 +519,14 @@
     if (act === 'copy-link') { navigator.clipboard.writeText(rcLink()).then(function () { toast('Ссылка для РЦ скопирована'); }, function () { toast('Скопируйте ссылку вручную'); }); }
     if (act === 'reset' && confirm('Удалить эту партию и все её точки с этого устройства?')) { S = null; save(); go('start'); }
     if (act === 'print') window.print();
+    if (act === 'tuber-rot') saveTuber('rot');
+    if (act === 'tuber-fine') saveTuber('fine');
+    if (act === 'sample-reset') { S.healthy = []; save(); redrawTuber(); }
     if (act === 'label-ok') { draft.labelPallet = null; refreshModelBox(); }
   });
   app.addEventListener('change', async function (e) {
+    if (e.target.matches('[data-tuber]') && e.target.files[0]) { checkTuber(e.target.files[0]); return; }
+    if (e.target.matches('[data-sample]') && e.target.files.length) { addSample(Array.from(e.target.files)); return; }
     if (!e.target.matches('[data-photo]') || !e.target.files[0]) return;
     // Swap only the picture: a full render would drop what the supplier has already typed.
     try {
@@ -446,5 +548,10 @@
   });
   app.addEventListener('input', function (e) { if (draft && e.target.name === (draft.mode === 'slice' ? 'cut' : 'tubers')) draft.tubers = Number(e.target.value) || draft.tubers; });
   window.addEventListener('hashchange', render);
+  // Link for a first look: ?try=tuber opens the check of one tuber on the example batch.
+  if (!RC_ROOM && PARAMS.get('try') === 'tuber') {
+    if (!S) { S = Calc.example(); save(); }
+    history.replaceState(null, '', location.pathname + '#tuber');
+  }
   render();
 })();

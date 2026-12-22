@@ -2,6 +2,9 @@
 
 A defect type counts as present on a photo when its masks cover at least MIN_SHARE of the photo.
 The detector "names" a type when it finds at least one box of that type above the confidence threshold.
+A false alarm is a type that is not labelled on the photo at all: finding a real but tiny spot is not an error.
+Contours are never compared. "Spots hit" is the loose check of place: the centre of the found box lies inside
+the labelled spot's box or the other way round.
 Several thresholds are tried: a lower one misses less and raises more false alarms.
 
 Usage: ~/apron-tools/yolo/bin/python eval/potato_yolo.py <weights.pt> <diamant>/defect_dataset [split=test] [n=all]
@@ -31,7 +34,7 @@ def area(xy):
 
 
 def truth(name):
-    shares = {}
+    shares, spots = {}, []
     label = root / 'labels' / split / (Path(name).stem + '.txt')
     if label.exists():
         for line in label.read_text().splitlines():
@@ -40,8 +43,17 @@ def truth(name):
                 continue
             t = TYPES.get(int(parts[0]))
             if t:
-                shares[t] = shares.get(t, 0) + area([float(v) for v in parts[1:]])
-    return [t for t, s in shares.items() if s >= MIN_SHARE]
+                xy = [float(v) for v in parts[1:]]
+                shares[t] = shares.get(t, 0) + area(xy)
+                spots.append((t, [min(xy[::2]), min(xy[1::2]), max(xy[::2]), max(xy[1::2])]))
+    return [t for t, s in shares.items() if s >= MIN_SHARE], list(shares), spots
+
+
+def hit(a, b):
+    def centre_in(p, q):
+        x, y = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+        return q[0] <= x <= q[2] and q[1] <= y <= q[3]
+    return centre_in(a, b) or centre_in(b, a)
 
 
 model = YOLO(weights)
@@ -49,7 +61,8 @@ rows, t0 = [], time.time()
 for name in names:
     r = model.predict(str(root / 'images' / split / name), imgsz=1024, conf=min(THRESHOLDS), verbose=False, device='mps')[0]
     boxes = [(TYPES[int(c)], float(p)) for c, p in zip(r.boxes.cls.tolist(), r.boxes.conf.tolist())]
-    rows.append({'name': name, 'want': truth(name), 'boxes': boxes})
+    want, everything, spots = truth(name)
+    rows.append({'name': name, 'want': want, 'all': everything, 'spots': spots, 'boxes': boxes, 'xyxyn': r.boxes.xyxyn.tolist()})
 ms = round((time.time() - t0) * 1000 / max(1, len(names)))
 
 report = {'weights': weights, 'photos': len(rows), 'порог_заметности': MIN_SHARE, 'мс_на_фото_на_маке': ms, 'пороги': {}}
@@ -59,13 +72,19 @@ for th in THRESHOLDS:
     for t in TYPES.values():
         tp = sum(1 for r, g in zip(rows, got) if t in r['want'] and t in g)
         fn = sum(1 for r, g in zip(rows, got) if t in r['want'] and t not in g)
-        fp = sum(1 for r, g in zip(rows, got) if t not in r['want'] and t in g)
+        fp = sum(1 for r, g in zip(rows, got) if t not in r['all'] and t in g)
         types[t] = f'{tp}/{tp + fn}, лишних {fp}'
+    found = {t: [0, 0] for t in TYPES.values()}
+    for r in rows:
+        for t, spot in r['spots']:
+            found[t][1] += 1
+            found[t][0] += any(bt == t and p >= th and hit(b, spot) for (bt, p), b in zip(r['boxes'], r['xyxyn']))
     bad = [(r, g) for r, g in zip(rows, got) if r['want']]
-    clean = [(r, g) for r, g in zip(rows, got) if not r['want']]
+    clean = [(r, g) for r, g in zip(rows, got) if not r['all']]
     report['пороги'][th] = {
         **types,
         'с_дефектом_найдено': f"{sum(1 for r, g in bad if g)} из {len(bad)}",
+        'попала_в_пятно': {t: f'{a} из {b}' for t, (a, b) in found.items()},
         'чистые_признаны_чистыми': f"{sum(1 for r, g in clean if not g)} из {len(clean)}",
     }
 print(json.dumps(report, ensure_ascii=False, indent=1))

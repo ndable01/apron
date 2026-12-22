@@ -1,0 +1,46 @@
+"""Exam of exactly what the app does: potato/tuber.js cuts the tuber out of the raw photo, the .onnx file scores it.
+
+BARI_Alu_7_Diamant of Multi-view was left out of training of tuber-v2.onnx completely.
+Usage: python eval/potato_tuber_app.py <data dir> <work dir> [variety=BARI_Alu_7_Diamant]
+"""
+import json, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import cv2, numpy as np, onnxruntime as ort
+
+ROOT, WORK = Path(sys.argv[1]), Path(sys.argv[2]); VAR = sys.argv[3] if len(sys.argv) > 3 else 'BARI_Alu_7_Diamant'
+REPO = Path(__file__).resolve().parent.parent; WORK.mkdir(parents=True, exist_ok=True)
+JS = """
+const fs=require('fs'),T=require(process.argv[1]);const list=JSON.parse(fs.readFileSync(process.argv[2]));
+for(const x of list){const b=fs.readFileSync(x.raw),r=T.cutout(new Uint8ClampedArray(b.buffer,b.byteOffset,b.length),x.w,x.h);
+x.ok=r.ok;x.issue=r.issue;if(r.ok)fs.writeFileSync(x.raw,Buffer.from(Uint8Array.from(r.data)));}
+fs.writeFileSync(process.argv[2],JSON.stringify(list));
+"""
+
+
+def unpad(im):
+    g = im.astype(np.float32); r = g.std(axis=1).max(axis=1) > 2.5; c = g.std(axis=0).max(axis=1) > 2.5
+    def span(v): i = np.where(v)[0]; return (i[0], i[-1] + 1) if len(i) > 100 else (0, len(v))
+    (a, b), (x, y) = span(r), span(c); return im[a:b, x:y]
+
+
+rows = []
+for d in sorted((ROOT / 'multiview/data').rglob('*__*')):
+    if d.is_dir() and d.name.startswith(VAR):
+        for p in sorted(d.glob('*.jpg')):
+            im = unpad(cv2.imread(str(p))); raw = WORK / f'{len(rows)}.raw'
+            raw.write_bytes(cv2.cvtColor(im, cv2.COLOR_BGR2RGBA).tobytes())
+            rows.append({'photo': str(p), 'cond': d.name.split('__')[1], 'raw': str(raw), 'w': im.shape[1], 'h': im.shape[0]})
+parts = [rows[i::8] for i in range(8)]
+def run(i):
+    f = WORK / f'list{i}.json'; f.write_text(json.dumps(parts[i]))
+    subprocess.run(['node', '-e', JS, str(REPO / 'potato/tuber.js'), str(f)], check=True); return json.loads(f.read_text())
+with ThreadPoolExecutor(8) as ex: rows = [x for part in ex.map(run, range(8)) for x in part]
+s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v2.onnx'))
+for x in rows:
+    if x['ok']: x['p'] = [float(v) for v in s.run(None, {'photo': np.fromfile(x['raw'], np.uint8).reshape(1, 448, 448, 3).astype(np.float32)})[0][0]]
+    Path(x['raw']).unlink()
+(WORK / f'{VAR}.json').write_text(json.dumps(rows, ensure_ascii=False))
+for c in sorted({x['cond'] for x in rows}):
+    r = [x for x in rows if x['cond'] == c]; p = np.array([x['p'][1] for x in r if x['ok']])
+    print(c.ljust(18), len(r), 'не вырезал', len(r) - len(p), '| гниль ≥0.8', (p >= .8).sum(), '| не уверена', ((p >= .3) & (p < .8)).sum(), '| нет подозрений', (p < .3).sum(), '| ≥0.5', (p >= .5).sum())

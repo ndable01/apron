@@ -74,12 +74,12 @@ const report = { model: 'через relay, см. relay/.env', photos: rows.lengt
 for (const type of Object.values(TYPES)) {
   const tp = ok.filter(r => r.want.includes(type) && r.got.includes(type)).length;
   const fn = ok.filter(r => r.want.includes(type) && !r.got.includes(type)).length;
-  const fp = ok.filter(r => !r.want.includes(type) && r.got.includes(type)).length;
+  const fp = ok.filter(r => !r.all.includes(type) && r.got.includes(type)).length;
   report.types[type] = { есть_в_разметке: tp + fn, нашла: tp, пропустила: fn, лишние: fp };
 }
 const anyWant = r => r.want.length > 0, anyGot = r => r.got.length > 0;
 report.с_дефектом_найдено = ok.filter(r => anyWant(r) && anyGot(r)).length + ' из ' + ok.filter(anyWant).length;
-report.без_заметных_дефектов_признаны_чистыми = ok.filter(r => !anyWant(r) && !anyGot(r)).length + ' из ' + ok.filter(r => !anyWant(r)).length;
+report.чистые_признаны_чистыми = ok.filter(r => !r.all.length && !anyGot(r)).length + ' из ' + ok.filter(r => !r.all.length).length;
 report.порог_заметности = MIN_SHARE;
 report.среднее_время_мс = Math.round(ok.reduce((a, r) => a + r.ms, 0) / Math.max(1, ok.length));
 console.log(JSON.stringify(report, null, 2));
