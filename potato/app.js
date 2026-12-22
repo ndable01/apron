@@ -202,7 +202,7 @@
   }
 
   // ---------- One tuber close up: a local hint about rot, the person decides ----------
-  var tuber = null, sample = null;
+  var tuber = null, sample = null, modelReady = false;
   var HINT = {
     rot: ['red', 'Похоже на гниль, проверьте', 'Осмотрите пятно, нажмите пальцем, при сомнении разрежьте.'],
     unsure: ['yellow', 'Не уверена', 'Переснимите при ровном свете или разрежьте клубень.'],
@@ -216,8 +216,8 @@
   }
   function limitsNow() { return Tuber.limits(S.healthy || []); }
   function tuberHint() {
-    if (!tuber) return '<p class="small muted mt18">Фото не отправляется в интернет: модель работает на этом устройстве. Первый раз она загружается дольше, около 32 МБ.</p>';
-    if (tuber.busy) return '<p class="p-model" role="status">Модель смотрит клубень…</p>';
+    if (!tuber) return '<p class="small muted mt18">Фото не отправляется в интернет: модель работает на этом устройстве. При первом открытии она загружается, это около 20 МБ.</p>';
+    if (tuber.busy) return '<p class="p-model" role="status">' + (modelReady ? 'Модель смотрит клубень…' : 'Загружаем модель, около 20 МБ. Первый раз это может занять до минуты, потом ответ приходит быстро.') + '</p>';
     if (tuber.error) return '<p class="p-model p-warn"><b>Переснимите.</b> ' + esc(tuber.error) + '</p>';
     var lim = limitsNow(), v = Tuber.verdict(tuber.p, lim), h = HINT[v];
     return '<div class="p-light ' + h[0] + '" role="status"><span class="small muted">Подсказка модели</span><strong>' + h[1] + '</strong><span class="small">' + (lim.reliable ? h[2] : 'На этом сорте модель путает здоровые клубни с гнилыми. Осматривайте и разрезайте сами.') + '</span></div>' +
@@ -233,7 +233,7 @@
       (sample ? '' : '<label class="btn-line mt18" style="position:relative">Добавить фото здоровых<input class="p-file" type="file" accept="image/*" multiple data-sample="1"></label>' + (lim.n ? '<button class="btn-text muted" type="button" data-act="sample-reset">Сбросить настройку</button>' : '')) + '</section>';
   }
   function screenTuber() {
-    Tuber.prepare().catch(function () { /* The error is shown when a photo is checked. */ });
+    if (!modelReady) Tuber.prepare().then(function () { modelReady = true; if (tuber && tuber.busy) redrawTuber(); }, function () { /* The error is shown when a photo is checked. */ });
     var log = S.tubers || [];
     return '<section class="screen">' + topbar('home', S.batch.code) +
       '<header class="head"><h1 class="title">Проверить клубень</h1><p class="sub">Сомневаетесь в клубне? Положите его на белый лист и снимите сверху целиком. Модель подскажет, похоже ли на гниль. Решаете вы.</p></header>' +
