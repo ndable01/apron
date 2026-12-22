@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent; WORK.mkdir(parents=True, exist_ok
 JS = """
 const fs=require('fs'),T=require(process.argv[1]);const list=JSON.parse(fs.readFileSync(process.argv[2]));
 for(const x of list){const b=fs.readFileSync(x.raw),r=T.cutout(new Uint8ClampedArray(b.buffer,b.byteOffset,b.length),x.w,x.h);
-x.ok=r.ok;x.issue=r.issue;if(r.ok)fs.writeFileSync(x.raw,Buffer.concat(T.views(r.data).map(v=>Buffer.from(Uint8Array.from(v)))));}
+x.ok=r.ok;x.issue=r.issue;x.wide=!!r.wide;if(r.ok)fs.writeFileSync(x.raw,Buffer.concat([...T.views(r.data),...(r.wide?T.views(r.wide):[])].map(v=>Buffer.from(Uint8Array.from(v)))));}
 fs.writeFileSync(process.argv[2],JSON.stringify(list));
 """
 
@@ -39,7 +39,11 @@ with ThreadPoolExecutor(8) as ex: rows = [x for part in ex.map(run, range(8)) fo
 opt = ort.SessionOptions(); opt.intra_op_num_threads = 2
 s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v3h.onnx'), opt)
 def score(x):
-    if x['ok']: x['p'] = np.mean([s.run(None, {'photo': v[None].astype(np.float32)})[0][0] for v in np.fromfile(x['raw'], np.uint8).reshape(-1, 448, 448, 3)], 0).tolist()
+    ask = lambda two: np.mean([s.run(None, {'photo': v[None].astype(np.float32)})[0][0] for v in two], 0).tolist()
+    if x['ok']:
+        v = np.fromfile(x['raw'], np.uint8).reshape(-1, 448, 448, 3); x['p'] = ask(v[:2])
+        # The second look of tuber.js (check, settle): a clean answer must hold for the whole outline too.
+        if x['p'][1] < .4 and x['wide']: x['first'] = x['p'][1]; q = ask(v[2:])[1]; x['p'][1] = x['first'] if q < .4 else min(q, .8 - x['first'] / 100)
     Path(x['raw']).unlink()
 with ThreadPoolExecutor(5) as ex: list(ex.map(score, rows))
 (WORK / f'{VAR}.json').write_text(json.dumps(rows, ensure_ascii=False))

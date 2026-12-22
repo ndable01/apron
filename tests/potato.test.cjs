@@ -159,3 +159,28 @@ test('shooting conditions: a tray photo without a ruler or with a wrong count is
   assert.deepEqual(Calc.pointProof(pt({ d: 0, n: 0, ok: true, l: 3, q: [], miss: ['ruler'] }), 3).gaps, ['на фото нет линейки']);
   assert.equal(Calc.pointProof(pt({ d: 0, n: 0, ok: true, l: 3, q: [] }), 3).state, 'proved');
 });
+
+test('the model is a floor: the supplier may add defects, never take them away', () => {
+  const m = { defect: 2, nonstd: 1 };
+  assert.equal(Calc.sawMore(m, 2, 1), false);
+  assert.equal(Calc.sawMore(m, 3, 0), false);   // a worse class for the same tubers is allowed
+  assert.equal(Calc.sawMore(m, 0, 3), true);
+  assert.equal(Calc.sawMore(m, 2, 0), true);
+  assert.equal(Calc.sawMore(null, 0, 0), false);
+});
+
+test('a replaced photo does not erase what the model saw before', () => {
+  const s = state(Array.from({ length: 10 }, () => ({ kg: 4.5 })));
+  assert.equal(Calc.evaluate(s).light, 'green');
+  s.points[s.plan[4].n].was = { defect: 2, nonstd: 0 };
+  const r = Calc.evaluate(s);
+  assert.deepEqual([r.light, r.proof.doubt], ['yellow', 1]);
+  assert.match(r.proof.points[4].gaps[0], /фото заменили: на прежнем модель видела брак: 2/);
+  const sl = state([{ kg: 4.5 }], { slice: { cut: 1, defect: 0, nonstd: 0, hasPhoto: true, fresh: true, was: { defect: 1, nonstd: 0 }, model: { d: 0, n: 0, ok: true, l: null, q: [] } } });
+  assert.equal(Calc.evaluate(sl).proof.slice.state, 'doubt');
+});
+
+test('every figure of the example is backed by a photo and a device', () => {
+  const r = Calc.evaluate(Calc.example());
+  assert.deepEqual([r.proof.proved, r.proof.doubt, r.proof.word], [9, 0, 0]);
+});

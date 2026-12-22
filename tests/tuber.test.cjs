@@ -46,3 +46,43 @@ test('the model sees two blurred copies: flat skin keeps its colour, fine grain 
   assert.deepEqual([at(a), at(b), a[0]], [150, 150, 0]);
   T.views(grain).forEach(d => assert.ok(Math.abs(at(d) - 150) <= 3));
 });
+
+test('two tubers, a tuber cut off by the frame and a red apple are not judged', () => {
+  const one = oval(200, 150, 80, 55), two = oval(420, 150, 70, 50), ask = (w, inside, fg) => T.cutout(photo(w, 300, inside, fg), w, 300);
+  assert.equal(ask(400, one).ok, true);
+  assert.match(ask(520, (x, y) => one(x, y) || two(x, y)).issue, /не один предмет/);
+  assert.match(ask(400, oval(200, 40, 80, 60)).issue, /обрезан краем|не помещается в кадр/);
+  assert.match(ask(400, one, [200, 40, 30]).issue, /Не похоже на картофель/);
+  assert.match(ask(400, one, [235, 200, 20]).issue, /Не похоже на картофель/);
+});
+
+test('the table around the sheet is not taken for a second tuber', () => {
+  const tuber = oval(200, 150, 80, 55), d = photo(400, 300, tuber);
+  for (let y = 0; y < 300; y++) for (let x = 370; x < 400; x++) { const i = (y * 400 + x) * 4; d[i] = 90; d[i + 1] = 60; d[i + 2] = 40; }
+  assert.equal(T.cutout(d, 400, 300).ok, true);
+});
+
+test('the second look covers the end that the first outline trims, but not the shadow', () => {
+  const wide = a => { let x0 = 448, x1 = 0; for (let i = 0; i < a.length; i += 3) if (a[i] + a[i + 1] + a[i + 2] > 0) { const x = i / 3 % 448; x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return x1 - x0; };
+  const tall = a => { let y0 = 448, y1 = 0; for (let i = 0; i < a.length; i += 3) if (a[i] + a[i + 1] + a[i + 2] > 0) { const y = Math.floor(i / 3 / 448); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return y1 - y0; };
+  // A long tuber with a paler far end: there the first outline is reluctant. Real proportions are 165 to 60.
+  const long = oval(200, 150, 165, 60), p = photo(400, 300, long), ratio = a => wide(a) / tall(a);
+  for (let y = 0; y < 300; y++) for (let x = 290; x < 400; x++) if (long(x, y)) { const i = (y * 400 + x) * 4; p[i] = 172; p[i + 1] = 148; p[i + 2] = 108; }
+  const r = T.cutout(p, 400, 300);
+  assert.equal(r.ok, true);
+  assert.ok(ratio(r.data) < 2.6, 'first ' + ratio(r.data));
+  assert.ok(ratio(r.wide) > 2.65, 'second ' + ratio(r.wide));
+  const tuber = oval(200, 150, 110, 60), d = photo(400, 300, tuber);
+  for (let y = 0; y < 300; y++) for (let x = 0; x < 400; x++) if (oval(215, 185, 110, 45)(x, y) && !tuber(x, y)) { const i = (y * 400 + x) * 4; d[i] = 150; d[i + 1] = 152; d[i + 2] = 155; }
+  const s = T.cutout(d, 400, 300);
+  assert.equal(s.ok, true);
+  assert.ok(!s.wide || tall(s.wide) / wide(s.wide) < 0.6, 'shadow taken');
+});
+
+test('a clean first look and a suspicious second one mean a manual check, never rot', () => {
+  const lim = T.limits([]);
+  assert.equal(T.verdict(T.settle(0.1, 0.2), lim), 'clear');
+  assert.equal(T.verdict(T.settle(0.1, 0.5), lim), 'unsure');
+  assert.equal(T.verdict(T.settle(0, 0.99), lim), 'unsure');
+  assert.notEqual(T.settle(0.1, 0.99), T.settle(0.11, 0.99));
+});

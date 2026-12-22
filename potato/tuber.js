@@ -89,7 +89,13 @@
     return half(points).concat(half(points.slice().reverse()));
   }
 
+  // SECOND: a loose object this large, against the tuber, is a second tuber. CUT: length of the outline lying on the frame,
+  // against the tuber's size. WIDE: an outline that grows more than this has merged with the table or the background.
+  var SECOND = 0.35, CUT = 0.5, WIDE = 2.5;
+  // Colours no potato skin has: strong red (apple, tomato) or very strong yellow (lemon). c is Lab, 8 bit scale.
+  function vivid(c) { var a = c[1] - 128, b = c[2] - 128, v = Math.hypot(a, b); return v > 60 || v > 50 && b < 1.2 * a; }
   // rgba: Uint8ClampedArray of the photo. Returns the model input or the reason to take the photo again.
+  // wide: the same tuber with everything the first outline trimmed, for a second look (see check).
   function cutout(rgba, W, H) {
     var rgb = new Float32Array(W * H * 3), i, k, x, y;
     for (i = 0; i < W * H; i++) { rgb[i * 3] = rgba[i * 4]; rgb[i * 3 + 1] = rgba[i * 4 + 1]; rgb[i * 3 + 2] = rgba[i * 4 + 2]; }
@@ -98,12 +104,12 @@
     var b = Math.max(4, Math.floor(0.05 * Math.min(w, h))), edge = [[], [], []];
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) if (x < b || y < b || x >= w - b || y >= h - b) for (k = 0; k < 3; k++) edge[k].push(L[(y * w + x) * 3 + k]);
     var med = edge.map(median), sd = edge.map(function (e, n) { return e.reduce(function (a, v) { return a + Math.abs(v - med[n]); }, 0) / e.length + 3; });
-    var score = new Float32Array(w * h), max = 1e-6;
+    var score = new Float32Array(w * h), raw = new Float32Array(w * h), max = 1e-6;
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
       i = y * w + x;
       var d0 = (L[i * 3] - med[0]) / sd[0], d1 = (L[i * 3 + 1] - med[1]) / sd[1], d2 = (L[i * 3 + 2] - med[2]) / sd[2];
       var r = Math.hypot((x - w / 2) / (w / 2), (y - h / 2) / (h / 2));
-      score[i] = Math.sqrt(0.35 * d0 * d0 + d1 * d1 + d2 * d2) * Math.max(0, Math.min(1, 1.3 - r)); if (score[i] > max) max = score[i];
+      raw[i] = Math.sqrt(0.35 * d0 * d0 + d1 * d1 + d2 * d2); score[i] = raw[i] * Math.max(0, Math.min(1, 1.3 - r)); if (score[i] > max) max = score[i];
     }
     var t = otsu(score, max), m = new Uint8Array(w * h);
     for (i = 0; i < w * h; i++) m[i] = score[i] > t ? 1 : 0;
@@ -114,10 +120,55 @@
       if (!best || part.rank > best.rank) best = part;
     }
     if (!best) return { ok: false, issue: 'Клубень не виден. Положите его на чистый лист бумаги.' };
-    var f = new Uint8Array(w * h), pts = [], touch = 0, area = 0;
-    for (i = 0; i < w * h; i++) f[i] = mark[i] === best.id ? 1 : 0;
-    // Dark rot spots may look like background: fill the holes inside the outline.
-    var out = new Int32Array(w * h);
+    var f = new Uint8Array(w * h), tone = [[], [], []];
+    for (i = 0; i < w * h; i++) if (mark[i] === best.id) { f[i] = 1; for (k = 0; k < 3; k++) tone[k].push(L[i * 3 + k]); }
+    var skin = tone.map(median), shift = Math.hypot(skin[1] - med[1], skin[2] - med[2]), o = outline(f, w, h);
+    if (o.share < 0.03) return { ok: false, issue: 'Клубень слишком мелкий на фото. Снимите ближе.' };
+    if (o.share > 0.8 || o.touch > 0.15 * (w + h)) return { ok: false, issue: 'Клубень не помещается в кадр. Отойдите чуть дальше.' };
+    if (vivid(skin)) return { ok: false, issue: 'Не похоже на картофель. Снимите один клубень на белом листе.' };
+    // The preference for the centre finds the tuber but trims its far end, sometimes together with the rot.
+    // Look again without it: the whole object, and whatever else lies in the frame.
+    var all = new Uint8Array(w * h), near = new Int32Array(w * h), things = [], own = null;
+    for (i = 0; i < w * h; i++) all[i] = raw[i] > t ? 1 : 0;
+    all = morph(morph(all, w, h, false), w, h, true);
+    for (i = 0; i < w * h; i++) if (all[i] && !near[i]) { var thing = flood(all, w, h, i, 1, near, things.length + 1); thing.shared = 0; thing.sides = [0, 0, 0, 0]; things.push(thing); }
+    for (i = 0; i < w * h; i++) if (f[i] && near[i]) things[near[i] - 1].shared++;
+    things.forEach(function (q) { if (!own || q.shared > own.shared) own = q; });
+    var side = function (n, at, step) { var seen = {}; for (var j = 0; j < 3; j++) seen[near[at + j * step]] = 1; for (var q in seen) if (+q) things[q - 1].sides[n]++; };
+    for (x = 0; x < w; x++) { side(0, x, w); side(1, (h - 1) * w + x, -w); }
+    for (y = 0; y < h; y++) { side(2, y * w, 1); side(3, y * w + w - 1, -1); }
+    // Something that reaches two sides of the frame is the table around the sheet, not a tuber.
+    if (things.some(function (q) { return q !== own && q.n > SECOND * best.n && q.sides.filter(Boolean).length < 2; })) return { ok: false, issue: 'На фото не один предмет. Оставьте один клубень на чистом листе.' };
+    var wide = null;
+    if (own && own.shared && own.n < WIDE * best.n) {
+      if (own.sides.reduce(function (p, q) { return p + q; }, 0) > CUT * Math.sqrt(best.n)) return { ok: false, issue: 'Клубень обрезан краем кадра. Снимите его целиком, с запасом по краям.' };
+      // Smooth pixels with the colour of the sheet are its shadow, the rest belongs to the tuber.
+      var id2 = things.indexOf(own) + 1, more = new Uint8Array(w * h), grain = texture(L, w, h);
+      for (i = 0; i < w * h; i++) more[i] = f[i] || near[i] === id2 && (Math.hypot(L[i * 3 + 1] - med[1], L[i * 3 + 2] - med[2]) > 0.5 * shift || grain[i] > 6) ? 1 : 0;
+      more = morph(morph(more, w, h, false), w, h, true);
+      for (i = 0; i < w * h; i++) if (f[i]) more[i] = 1;
+      var mk = new Int32Array(w * h), start = f.indexOf(1); flood(more, w, h, start, 1, mk, 1);
+      for (i = 0; i < w * h; i++) more[i] = mk[i];
+      var o2 = outline(more, w, h); if (o2.area > 1.02 * o.area) wide = paint(more);
+    }
+    if (o.solid < 0.85) return { ok: false, issue: 'Не удалось отделить клубень от фона. Нужен один клубень на ровном листе, без тени и лишних предметов.' };
+    return { ok: true, data: paint(f), wide: wide, share: o.share, solid: o.solid };
+
+    // Full-size mask, crop, then 448x448 on black as in training.
+    function paint(mask) {
+      var F = resize(Float32Array.from(mask), w, h, 1, W, H), x0 = W, x1 = 0, y0 = H, y1 = 0, x, y, k;
+      for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (F[y * W + x] > 0.5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      var cw = x1 - x0 + 1, ch = y1 - y0 + 1, crop = new Float32Array(cw * ch * 3);
+      for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) if (F[(y + y0) * W + x + x0] > 0.5) for (k = 0; k < 3; k++) crop[(y * cw + x) * 3 + k] = rgb[((y + y0) * W + x + x0) * 3 + k];
+      var z = (SIZE - 16) / Math.max(cw, ch), nw = Math.round(cw * z), nh = Math.round(ch * z), small = resize(crop, cw, ch, 3, nw, nh);
+      var data = new Float32Array(SIZE * SIZE * 3), ox = (SIZE - nw) >> 1, oy = (SIZE - nh) >> 1;
+      for (y = 0; y < nh; y++) for (x = 0; x < nw; x++) for (k = 0; k < 3; k++) data[((y + oy) * SIZE + x + ox) * 3 + k] = Math.round(small[(y * nw + x) * 3 + k]);
+      return data;
+    }
+  }
+  // Fills the holes in the mask (dark rot spots may look like background) and measures it.
+  function outline(f, w, h) {
+    var out = new Int32Array(w * h), pts = [], touch = 0, area = 0, x, y, i;
     for (x = 0; x < w; x++) [x, (h - 1) * w + x].forEach(function (q) { if (!f[q] && !out[q]) flood(f, w, h, q, 0, out, 1); });
     for (y = 0; y < h; y++) [y * w, y * w + w - 1].forEach(function (q) { if (!f[q] && !out[q]) flood(f, w, h, q, 0, out, 1); });
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
@@ -125,19 +176,20 @@
       area++; pts.push([x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]); if (x < 2 || y < 2 || x > w - 3 || y > h - 3) touch++;
     }
     var H2 = hull(pts), ha = 0; for (i = 0; i < H2.length; i++) { var p = H2[i], q2 = H2[(i + 1) % H2.length]; ha += p[0] * q2[1] - q2[0] * p[1]; }
-    var share = area / (w * h), solid = area / Math.max(1, Math.abs(ha) / 2);
-    if (share < 0.03) return { ok: false, issue: 'Клубень слишком мелкий на фото. Снимите ближе.' };
-    if (share > 0.8 || touch > 0.15 * (w + h)) return { ok: false, issue: 'Клубень не помещается в кадр. Отойдите чуть дальше.' };
-    if (solid < 0.85) return { ok: false, issue: 'Не удалось отделить клубень от фона. Нужен один клубень на ровном листе, без тени и лишних предметов.' };
-    // Full-size mask, crop, then 448x448 on black as in training.
-    var F = resize(Float32Array.from(f), w, h, 1, W, H), x0 = W, x1 = 0, y0 = H, y1 = 0;
-    for (y = 0; y < H; y++) for (x = 0; x < W; x++) if (F[y * W + x] > 0.5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    var cw = x1 - x0 + 1, ch = y1 - y0 + 1, crop = new Float32Array(cw * ch * 3);
-    for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) if (F[(y + y0) * W + x + x0] > 0.5) for (k = 0; k < 3; k++) crop[(y * cw + x) * 3 + k] = rgb[((y + y0) * W + x + x0) * 3 + k];
-    var z = (SIZE - 16) / Math.max(cw, ch), nw = Math.round(cw * z), nh = Math.round(ch * z), small = resize(crop, cw, ch, 3, nw, nh);
-    var data = new Float32Array(SIZE * SIZE * 3), ox = (SIZE - nw) >> 1, oy = (SIZE - nh) >> 1;
-    for (y = 0; y < nh; y++) for (x = 0; x < nw; x++) for (k = 0; k < 3; k++) data[((y + oy) * SIZE + x + ox) * 3 + k] = Math.round(small[(y * nw + x) * 3 + k]);
-    return { ok: true, data: data, share: share, solid: solid };
+    return { area: area, share: area / (w * h), solid: area / Math.max(1, Math.abs(ha) / 2), touch: touch };
+  }
+  // Local contrast of lightness: how far a pixel strays from its 5x5 neighbourhood, averaged over that neighbourhood.
+  function texture(L, w, h) {
+    function mean(v) {
+      var o = new Float32Array(w * h);
+      for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+        var u = 0, n = 0; for (var Y = Math.max(0, y - 2); Y <= Math.min(h - 1, y + 2); Y++) for (var X = Math.max(0, x - 2); X <= Math.min(w - 1, x + 2); X++) { u += v[Y * w + X]; n++; }
+        o[y * w + x] = u / n;
+      }
+      return o;
+    }
+    var g = new Float32Array(w * h), i; for (i = 0; i < w * h; i++) g[i] = L[i * 3];
+    var m = mean(g); return mean(g.map(function (v, i) { return (v - m[i]) * (v - m[i]); })).map(Math.sqrt);
   }
 
   // Fine skin grain (netted skin, lenticels, camera sharpening) used to pass for rot, so the model sees
@@ -171,6 +223,10 @@
     return { low: Math.min(LOW, high), high: high, n: n, tuned: true, reliable: q < UNRELIABLE };
   }
   function verdict(p, lim) { return !lim.reliable ? 'unsure' : p > lim.high ? 'rot' : p >= lim.low ? 'unsure' : 'clear'; }
+
+  // A clean answer stands only if the whole tuber looks clean too. Otherwise a person decides: the wider outline may
+  // hold a shadow, so it never says "rot" on its own. The small term keeps scores of different photos apart.
+  function settle(p, wide) { return wide < LOW ? p : Math.min(wide, HIGH - p / 100); }
 
   var session = null, STORE = 'apron-potato-model', FILES = { js: 'ort.wasm.min.js', mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm', model: 'tuber-v3h.onnx' };
   function script(src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('load')); }; document.head.appendChild(s); }); }
@@ -220,9 +276,14 @@
   async function check(canvas) {
     var img = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height), c = cutout(img.data, canvas.width, canvas.height);
     if (!c.ok) return c;
-    var s = await prepare(), list = views(c.data), sum = 0;
-    for (var i = 0; i < list.length; i++) sum += (await s.run({ photo: new window.ort.Tensor('float32', list[i], [1, SIZE, SIZE, 3]) })).p.data[ROT];
-    return { ok: true, p: sum / list.length, data: c.data };
+    var s = await prepare();
+    async function ask(data) {
+      var list = views(data), sum = 0;
+      for (var i = 0; i < list.length; i++) sum += (await s.run({ photo: new window.ort.Tensor('float32', list[i], [1, SIZE, SIZE, 3]) })).p.data[ROT];
+      return sum / list.length;
+    }
+    var p = await ask(c.data);
+    return { ok: true, p: p < LOW && c.wide ? settle(p, await ask(c.wide)) : p, data: c.data };
   }
-  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, views: views, limits: limits, verdict: verdict, prepare: prepare, check: check };
+  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, views: views, limits: limits, verdict: verdict, settle: settle, prepare: prepare, check: check };
 });

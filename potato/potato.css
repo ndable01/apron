@@ -165,7 +165,7 @@ label.btn, label.btn-line { position: relative; cursor: pointer; }
 .p-scope { margin-top: 12px; font-size: 15px; line-height: 21px; font-weight: 500; color: var(--soft); }
 .p-saved { margin-top: 10px; padding: 12px 14px; border-radius: 14px; background: var(--fill); font-size: 17px; line-height: 24px; }
 .p-saved:focus { outline: none; }
-.p-side .p-light { margin-top: 0; } .p-side .p-skip { margin-top: 4px; }
+.p-side .p-light { margin-top: 0; }
 .p-swap { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .p-strip .p-examples { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .card.p-tune { padding-top: 14px; padding-bottom: 14px; }

@@ -99,25 +99,32 @@
     if (!m) gaps.push('модель не проверила фото'); else if (!m.ok) gaps.push('фото не годится для проверки');
     return gaps;
   }
-  // proved: fresh photo, checked by the model, right pallet, weight from the scale. doubt: the model saw more than declared.
+  // The model's answer is a floor: the supplier may add defects, never take them away.
+  function sawMore(m, defect, nonstd) { return !!m && (m.defect > (defect || 0) || m.defect + m.nonstd > (defect || 0) + (nonstd || 0)); }
+  function rankOf(defect, nonstd) { return defect > 0 ? 2 : nonstd > 0 ? 1 : 0; }
+  // was: what the model saw on an earlier photo of the same place, kept when the new photo shows less.
+  function wasGap(o) { return o && o.was ? 'фото заменили: на прежнем модель видела брак: ' + Number(o.was.defect) + ', нестандарт: ' + Number(o.was.nonstd) : null; }
+  // proved: fresh photo, checked by the model, right pallet, weight from the scale. doubt: the model saw more than the report says.
   function pointProof(pt, pallet) {
     var gaps = photoGaps(pt), m = modelOf(pt);
     if (m && m.ok && m.label !== pallet) gaps.push('номер паллеты по фото не подтверждён');
     if (m && m.ok && m.missed.indexOf('ruler') >= 0) gaps.push('на фото нет линейки');
     if (m && m.ok && m.missed.indexOf('count') >= 0) gaps.push('число клубней на фото не совпало с указанным');
     if (pt.kgSrc !== 'sensor') gaps.push('вес вписан вручную');
-    var doubt = m && m.ok && (m.defect > (pt.defectCount || 0) || m.defect + m.nonstd > (pt.defectCount || 0) + (pt.nonstdCount || 0));
-    if (doubt) gaps.unshift('модель видит брак: ' + Number(m.defect) + ', нестандарт: ' + Number(m.nonstd) + '; поставщик указал ' + (pt.defectCount || 0) + ' и ' + (pt.nonstdCount || 0));
-    return { state: doubt ? 'doubt' : gaps.length ? 'word' : 'proved', gaps: gaps };
+    var doubt = m && m.ok && sawMore(m, pt.defectCount, pt.nonstdCount), was = wasGap(pt);
+    if (was) gaps.unshift(was);
+    if (doubt) gaps.unshift('модель видит брак: ' + Number(m.defect) + ', нестандарт: ' + Number(m.nonstd) + '; в отчёте ' + (pt.defectCount || 0) + ' и ' + (pt.nonstdCount || 0));
+    return { state: doubt || was ? 'doubt' : gaps.length ? 'word' : 'proved', gaps: gaps };
   }
   function sliceProof(sl) {
     if (!sl || !sl.cut) return null;
     // The model may count two halves of one tuber as two: compare what was found, not how many halves.
     var gaps = photoGaps(sl), m = modelOf(sl), NAME = ['чисто', 'нестандарт', 'брак'];
-    var rank = function (defect, nonstd) { return defect > 0 ? 2 : nonstd > 0 ? 1 : 0; }, said = rank(sl.defect, sl.nonstd), saw = m && m.ok ? rank(m.defect, m.nonstd) : 0;
-    var doubt = saw > said;
-    if (doubt) gaps.unshift('модель видит внутри ' + NAME[saw] + ', поставщик указал ' + NAME[said]);
-    return { state: doubt ? 'doubt' : gaps.length ? 'word' : 'proved', gaps: gaps };
+    var said = rankOf(sl.defect, sl.nonstd), saw = m && m.ok ? rankOf(m.defect, m.nonstd) : 0;
+    var doubt = saw > said, was = wasGap(sl);
+    if (was) gaps.unshift(was);
+    if (doubt) gaps.unshift('модель видит внутри ' + NAME[saw] + ', в отчёте ' + NAME[said]);
+    return { state: doubt || was ? 'doubt' : gaps.length ? 'word' : 'proved', gaps: gaps };
   }
 
   function lightOf(value, rule) {
@@ -167,7 +174,7 @@
     }
     var QUAR = { moth: 'моль', bacterial_rot: 'бактериальную гниль', frozen: 'подмороженные клубни' }, TICK = { moth: 'moth', bacterial_rot: 'bacterial', frozen: 'frozen' }, seen = {};
     s.plan.map(function (p) { return s.points[p.n]; }).concat(s.slice).forEach(function (o) { var m = modelOf(o); if (m && m.ok) m.quarantine.forEach(function (k) { if (QUAR[k]) seen[k] = true; }); });
-    Object.keys(seen).forEach(function (k) { if (!f[TICK[k]]) flags.push({ red: false, text: 'Модель заметила на фото похожее на ' + QUAR[k] + ', поставщик этого не отметил' }); });
+    Object.keys(seen).forEach(function (k) { if (!f[TICK[k]]) flags.push({ red: false, text: 'Модель заметила на фото похожее на ' + QUAR[k] + '. Проверит эксперт РЦ' }); });
     var proof = { points: s.plan.filter(function (p) { return pointDone(s.points[p.n]); }).map(function (p) { var x = pointProof(s.points[p.n], p.p); return { n: p.n, p: p.p, level: p.level, state: x.state, gaps: x.gaps }; }), slice: sliceProof(s.slice), temp: t === null ? null : s.batch.tempSrc === 'sensor' ? 'proved' : 'word' };
     ['proved', 'doubt', 'word'].forEach(function (k) { proof[k] = proof.points.filter(function (x) { return x.state === k; }).length; });
     proof.all = !!proof.points.length && proof.proved === proof.points.length && (!proof.slice || proof.slice.state === 'proved') && proof.temp !== 'word' && !Object.keys(seen).length;
@@ -230,9 +237,9 @@
       [4.58, 0.61, 0, 0, 3, 0, ['механика']], [4.7, 0, 0, 0, 0, 0, []], [4.51, 0, 0.72, 0, 0, 4, ['позеленение']]
     ];
     data.forEach(function (d, i) {
-      points[plan[i].n] = { kg: d[0], defectKg: d[1], nonstdKg: d[2], offsizeKg: d[3], defectCount: d[4], nonstdCount: d[5], types: d[6], tubers: 25, photo: null, hasPhoto: i !== 7, fresh: true, kgSrc: i === 7 ? 'manual' : 'sensor',
-        // Demo answers: one point where the model saw more than declared, one with nothing but the supplier's word.
-        model: i === 7 ? null : { c: 0.8, d: d[4] + (i === 5 ? 1 : 0), n: d[5], ok: true, l: plan[i].p, q: [] }, ts: Date.now() - (9 - i) * 600000 };
+      points[plan[i].n] = { kg: d[0], defectKg: d[1], nonstdKg: d[2], offsizeKg: d[3], defectCount: d[4], nonstdCount: d[5], types: d[6], tubers: 25, photo: null, hasPhoto: true, fresh: true, kgSrc: 'sensor',
+        // Demo answers: every figure of the example is backed by a photo and a device.
+        model: { c: 0.8, d: d[4], n: d[5], ok: true, l: plan[i].p, q: [] }, ts: Date.now() - (9 - i) * 600000 };
     });
     return {
       v: 1, batch: batch, plan: plan, points: points,
@@ -245,5 +252,5 @@
     return { v: 1, batch: batch, plan: makePlan(batch.pallets, random), points: {}, slice: { cut: 0, defect: 0, nonstd: 0, types: [], cutAt: null, photo: null }, flags: { moth: false, bacterial: false, frozen: false }, decision: null };
   }
 
-  return { PROFILES: PROFILES, SAMPLE: SAMPLE, LEVELS: LEVELS, TYPES: TYPES, SLICE_TYPES: SLICE_TYPES, makePlan: makePlan, pointDone: pointDone, pointCounted: pointCounted, pointLevel: pointLevel, evaluate: evaluate, pointProof: pointProof, shotChecks: shotChecks, modelOf: modelOf, readPallet: readPallet, example: example, emptyState: emptyState };
+  return { PROFILES: PROFILES, SAMPLE: SAMPLE, LEVELS: LEVELS, TYPES: TYPES, SLICE_TYPES: SLICE_TYPES, makePlan: makePlan, pointDone: pointDone, pointCounted: pointCounted, pointLevel: pointLevel, evaluate: evaluate, pointProof: pointProof, shotChecks: shotChecks, sawMore: sawMore, rankOf: rankOf, modelOf: modelOf, readPallet: readPallet, example: example, emptyState: emptyState };
 });
