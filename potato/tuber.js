@@ -160,7 +160,7 @@
       if (!window.ort) await script(base + 'ort.wasm.min.js');
       // GitHub Pages sends no isolation headers, so threads are unavailable there.
       window.ort.env.wasm.numThreads = 1; window.ort.env.wasm.wasmPaths = base;
-      return window.ort.InferenceSession.create(base + 'tuber-v2.onnx', { executionProviders: ['wasm'] });
+      return window.ort.InferenceSession.create(base + 'tuber-v2h.onnx', { executionProviders: ['wasm'] });
     })();
     session.catch(function () { session = null; });
     return session;

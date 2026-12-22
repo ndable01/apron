@@ -1,10 +1,11 @@
 """Export the tuber classifier for the browser: photo 448x448 RGB 0..255 in, four probabilities out.
-Preprocessing and averaging over four 90-degree turns live inside the file.
+Weights are stored as float16 to halve the download. Preprocessing and averaging over four 90-degree turns live inside the file.
 
 Usage: python eval/potato_export.py <weights.pt> <out.onnx>
 """
 import sys
-import numpy as np, onnxruntime as ort, torch, torch.nn as nn
+import numpy as np, onnx, onnxruntime as ort, torch, torch.nn as nn
+from onnx import TensorProto, helper, numpy_helper
 from torchvision.models import mobilenet_v3_large
 
 
@@ -22,4 +23,12 @@ class Tuber(nn.Module):
 
 net = Tuber().eval(); x = torch.rand(1, 448, 448, 3) * 255
 torch.onnx.export(net, (x,), sys.argv[2], input_names=['photo'], output_names=['p'], dynamo=True, external_data=False, optimize=True)
+model = onnx.load(sys.argv[2]); g = model.graph; weights, casts = [], []
+for t in g.initializer:
+    v = numpy_helper.to_array(t)
+    if t.data_type == TensorProto.FLOAT and v.size > 64:
+        weights.append(numpy_helper.from_array(v.astype(np.float16), t.name + '_h')); casts.append(helper.make_node('Cast', [t.name + '_h'], [t.name], to=TensorProto.FLOAT))
+    else: weights.append(t)
+nodes = casts + list(g.node); del g.initializer[:]; del g.node[:]; g.initializer.extend(weights); g.node.extend(nodes)
+onnx.checker.check_model(model); onnx.save(model, sys.argv[2])
 print('расхождение с PyTorch', np.abs(ort.InferenceSession(sys.argv[2]).run(None, {'photo': x.numpy()})[0] - net(x).detach().numpy()).max())

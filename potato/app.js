@@ -216,8 +216,8 @@
   }
   function limitsNow() { return Tuber.limits(S.healthy || []); }
   function tuberHint() {
-    if (!tuber) return '<p class="small muted mt18">Фото не отправляется в интернет: модель работает на этом устройстве. При первом открытии она загружается, это около 20 МБ.</p>';
-    if (tuber.busy) return '<p class="p-model" role="status">' + (modelReady ? 'Модель смотрит клубень…' : 'Загружаем модель, около 20 МБ. Первый раз это может занять до минуты, потом ответ приходит быстро.') + '</p>';
+    if (!tuber) return '<p class="small muted mt18">Фото не отправляется в интернет: модель работает на этом устройстве. При первом открытии она загружается, это около 12 МБ.</p>';
+    if (tuber.busy) return '<p class="p-model" role="status">' + (modelReady ? 'Модель смотрит клубень…' : 'Загружаем модель, около 12 МБ. Первый раз это может занять до минуты, потом ответ приходит быстро.') + '</p>';
     if (tuber.error) return '<p class="p-model p-warn"><b>Переснимите.</b> ' + esc(tuber.error) + '</p>';
     var lim = limitsNow(), v = Tuber.verdict(tuber.p, lim), h = HINT[v];
     return '<div class="p-light ' + h[0] + '" role="status"><span class="small muted">Подсказка модели</span><strong>' + h[1] + '</strong><span class="small">' + (lim.reliable ? h[2] : 'На этом сорте модель путает здоровые клубни с гнилыми. Осматривайте и разрезайте сами.') + '</span></div>' +
