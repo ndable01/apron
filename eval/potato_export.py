@@ -30,5 +30,8 @@ for t in g.initializer:
         weights.append(numpy_helper.from_array(v.astype(np.float16), t.name + '_h')); casts.append(helper.make_node('Cast', [t.name + '_h'], [t.name], to=TensorProto.FLOAT))
     else: weights.append(t)
 nodes = casts + list(g.node); del g.initializer[:]; del g.node[:]; g.initializer.extend(weights); g.node.extend(nodes)
+# The exporter leaves stack traces with local folder names in the file.
+del model.metadata_props[:], g.metadata_props[:]
+for x in [*g.node, *g.initializer, *g.value_info, *g.input, *g.output]: x.doc_string = ''; del x.metadata_props[:]
 onnx.checker.check_model(model); onnx.save(model, sys.argv[2])
 print('расхождение с PyTorch', np.abs(ort.InferenceSession(sys.argv[2]).run(None, {'photo': x.numpy()})[0] - net(x).detach().numpy()).max())
