@@ -24,6 +24,8 @@ export function readConfig(env) {
     maxTokens: int('MAX_TOKENS', 800),
     // Optional knobs: sent only when set, because not every model accepts them.
     effort: get('EFFORT'),
+    // Tray photos: DeepSeek thinks about 25 tubers for longer than the page waits, so its thinking is off there by default.
+    trayEffort: get('TRAY_EFFORT', /deepseek/i.test(get('API_BASE')) ? 'none' : get('EFFORT')),
     temperature: temperature === '' ? null : Number(temperature)
   };
 }
@@ -142,13 +144,46 @@ export function parsePotatoRequest(body) {
   if (!Number.isInteger(tubers) || tubers < 1 || tubers > 200) fail('Неверное число клубней');
   if (!Array.isArray(caliber_mm) || caliber_mm.length !== 2 || !caliber_mm.every(x => Number.isFinite(x) && x > 0 && x < 200)) fail('Неверный калибр');
   if (typeof profile !== 'string' || !profile.trim() || profile.length > 100) fail('Неверный профиль');
-  return { image, payload: { mode, expected_pallet, tubers, caliber_mm, profile } };
+  // The model is not told the declared count of a tray or the expected pallet: it used to repeat them instead of looking.
+  // The relay compares its answer with the declared count itself (see finishPotato).
+  const payload = mode === 'slice' ? { mode, tubers, caliber_mm, profile } : { mode, caliber_mm, profile };
+  return { image, payload, declared: { mode, tubers } };
 }
-export function checkPotato(r) {
-  if (r.standard + r.nonstd + r.defect !== r.tubers_visible) throw new Error('result: standard + nonstd + defect должно равняться tubers_visible');
-  if (r.offsize > r.tubers_visible) throw new Error('result.offsize: больше, чем клубней');
+
+// The model lists tubers one by one; the relay counts them and decides whether the photo is a proper tray.
+// The page gets the same fields as before plus `shot`: which shooting conditions are met.
+const CLASSES = ['standard', 'nonstd', 'defect'];
+const LIMITS = { cropped: 2, countShare: 0.12 };
+function plural(n, one, few, many) { const d = n % 10, h = n % 100; return n + ' ' + (d === 1 && h !== 11 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many); }
+const tubersText = n => plural(n, 'клубень', 'клубня', 'клубней');
+
+export function finishPotato(r, { mode, tubers: declared }) {
+  let list = r.tubers;
+  // Two halves of one cut tuber, or a close-up of one tuber, are one tuber whatever the model listed.
+  if (list.length > 1 && (mode === 'close' || (mode === 'slice' && declared === 1))) {
+    list = [{ ...list[0], cropped: false, class: CLASSES[Math.max(...list.map(t => CLASSES.indexOf(t.class)))], signs: [...new Set(list.flatMap(t => t.signs))], offsize: list.some(t => t.offsize) }];
+  }
+  if (r.photo_ok && !list.length) throw new Error('result.tubers: пусто, а фото подходит');
   if (!r.photo_ok && !r.photo_issue) throw new Error('result.photo_issue: нужен, если photo_ok false');
-  return r;
+  const tray = mode === 'tray', whole = tray ? list.filter(t => !t.cropped) : list, cropped = list.length - whole.length, n = whole.length;
+  const far = Math.abs(n - declared) > Math.max(1, Math.round(declared * LIMITS.countShare));
+  let issue = r.photo_ok ? null : r.photo_issue;
+  const cut = cropped > LIMITS.cropped || (cropped > 0 && !n);
+  if (tray && r.layout === 'pile') issue = 'Клубни лежат вплотную или кучей' + (cut ? ', часть обрезана кадром' : '') + '. Разложите их в один слой и снимите весь лоток сверху.';
+  else if (tray && cut) issue = 'Край кадра обрезал ' + tubersText(cropped) + '. Поднимите телефон выше, чтобы весь лоток вошёл в кадр.';
+  else if (tray && !issue && far) issue = 'На фото примерно ' + tubersText(n) + ', а указано ' + declared + '. Пересчитайте клубни на лотке и переснимите.';
+  const shot = { layout: tray ? r.layout : null, whole: n, cropped, declared, ruler: r.ruler, card: tray ? r.card : null };
+  const base = { photo_ok: !issue, photo_issue: issue, confidence: r.confidence, pallet_label: r.pallet_label, quarantine: r.quarantine, shot };
+  if (issue) return { ...base, tubers_visible: 0, standard: 0, nonstd: 0, defect: 0, offsize: 0, defects: [], explanation: r.explanation };
+  const count = f => whole.filter(f).length;
+  const types = [...new Set(whole.flatMap(t => t.signs))];
+  const out = { ...base, tubers_visible: n, standard: count(t => t.class === 'standard'), nonstd: count(t => t.class === 'nonstd'), defect: count(t => t.class === 'defect'),
+    offsize: r.ruler ? count(t => t.offsize) : 0, defects: types.map(type => ({ type, count: count(t => t.signs.includes(type)) })), explanation: r.explanation };
+  if (tray && n !== declared) {
+    out.confidence = Math.min(out.confidence, 0.5);
+    out.explanation = 'Насчитано ' + n + ', а указано ' + declared + ': пересчитайте клубни. ' + out.explanation;
+  }
+  return out;
 }
 
 // Provider adapters: build the HTTP request and pull the JSON text out of the response.
@@ -219,7 +254,7 @@ const ADAPTERS = {
   }
 };
 
-async function callModel(cfg, system, schema, payload, image, fetchImpl, deadline, semantics = checkSemantics) {
+async function callModel(cfg, system, schema, payload, image, fetchImpl, deadline, semantics) {
   const adapter = ADAPTERS[cfg.provider];
   const req = adapter.request(cfg, system, schema, payload, image);
   const ctrl = new AbortController();
@@ -227,7 +262,7 @@ async function callModel(cfg, system, schema, payload, image, fetchImpl, deadlin
   try {
     const res = await fetchImpl(req.url, { method: 'POST', headers: { 'content-type': 'application/json', ...req.headers }, body: JSON.stringify(req.body), signal: ctrl.signal });
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data) throw Object.assign(new Error('Провайдер ответил ошибкой ' + res.status), { retry: false, providerStatus: res.status, detail: data && (data.error && (data.error.message || data.error.type) || data.message) });
+    if (!res.ok || !data) throw Object.assign(new Error('Провайдер ответил ошибкой ' + res.status), { retry: false, providerStatus: res.status, detail: data && (data.error && (data.error.message || data.error.type) || data.message), aborted: ctrl.signal.aborted });
     const raw = adapter.text(data);
     let parsed;
     try { parsed = JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }
@@ -275,8 +310,8 @@ export function createRelay({ env, system, schema, potato = null, fetchImpl = fe
       return problem ? json(503, { ok: false, error: 'not_configured', model: null }, origin) : json(200, { ok: true, model: cfg.model }, origin);
     }
     // Each route: its own prompt, schema, request check and answer check. Potato is served only when its prompt is bundled.
-    const route = url.pathname === '/inspect' ? { system, schema, parse: parseRequest, semantics: checkSemantics }
-      : url.pathname === '/inspect-potato' && potato ? { system: potato.system, schema: potato.schema, parse: parsePotatoRequest, semantics: checkPotato } : null;
+    const route = url.pathname === '/inspect' ? { system, schema, parse: parseRequest, semantics: () => checkSemantics }
+      : url.pathname === '/inspect-potato' && potato ? { system: potato.system, schema: potato.schema, parse: parsePotatoRequest, semantics: input => r => finishPotato(r, input.declared) } : null;
     if (!route || request.method !== 'POST') return json(404, { ok: false, error: 'Нет такого адреса' }, origin);
     if (!allowed) return json(403, { ok: false, error: 'Адрес страницы не разрешён' }, origin);
     if (problem) { log.warn('relay not configured: ' + problem); return json(503, { ok: false, error: 'not_configured' }, origin); }
@@ -291,15 +326,18 @@ export function createRelay({ env, system, schema, potato = null, fetchImpl = fe
     const busy = limited(ip);
     if (busy) return json(429, { ok: false, error: busy }, origin);
 
+    const potatoRoute = !!input.declared, call = potatoRoute && input.declared.mode === 'tray' ? { ...cfg, effort: cfg.trayEffort } : cfg;
     const started = now(), deadline = Date.now() + cfg.timeoutMs;
     for (let attempt = 1; ; attempt++) {
       try {
-        const result = await callModel(cfg, route.system, route.schema, input.payload, input.image, fetchImpl, deadline, route.semantics);
+        const result = await callModel(call, route.system, route.schema, input.payload, input.image, fetchImpl, deadline, route.semantics(input));
         return json(200, { ok: true, result, model: cfg.model, ms: now() - started }, origin);
       } catch (e) {
         log.warn('inspect attempt ' + attempt + ': ' + e.message + (e.detail ? ' (' + String(e.detail).slice(0, 200) + ')' : ''));
         if (e.retry && attempt < 2 && deadline - Date.now() > 1500) continue;
-        return json(e.timeout ? 504 : 502, { ok: false, error: e.timeout ? 'timeout' : e.message }, origin);
+        // A provider may send headers at once and the body never: for potatoes that is a timeout too, not "error 200".
+        const timeout = e.timeout || (potatoRoute && e.aborted);
+        return json(timeout ? 504 : 502, { ok: false, error: timeout ? 'timeout' : e.message }, origin);
       }
     }
   };

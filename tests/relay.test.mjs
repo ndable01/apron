@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRelay, providerSchema, sanitize, validate } from '../relay/core.mjs';
+import { createRelay, providerSchema, sanitize, validate, finishPotato, readConfig } from '../relay/core.mjs';
 
 const system = readFileSync('prompts/inspect-system.md', 'utf8');
 const schema = JSON.parse(readFileSync('prompts/inspect-schema.json', 'utf8'));
@@ -189,22 +189,75 @@ test('schema helpers keep enums and nullability', () => {
   assert.equal(sanitize('a—b', { maxLength: 2 }), 'a-');
 });
 
-test('potato route: own prompt and schema, sums checked, bad answer retried', async () => {
-  const potato = { system: readFileSync('prompts/potato-system.md', 'utf8'), schema: JSON.parse(readFileSync('prompts/potato-schema.json', 'utf8')) };
-  const ok = { photo_ok: true, photo_issue: null, pallet_label: 7, tubers_visible: 25, standard: 22, nonstd: 2, defect: 1, offsize: 0, defects: [{ type: 'парша', count: 2 }, { type: 'гниль', count: 1 }], quarantine: { moth: false, bacterial_rot: false, frozen: false }, confidence: 0.7, explanation: 'Один клубень с гнилью справа внизу.' };
-  validate(ok, potato.schema);
-  const calls = [];
-  const replies = [anthropicReply({ ...ok, standard: 20 }), anthropicReply(ok)];
-  const handle = createRelay({ env, system, schema, potato, log: quiet, fetchImpl: async (url, init) => { calls.push(JSON.parse(init.body)); return replies.shift(); } });
-  const req = p => new Request('http://relay/inspect-potato', { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN }, body: JSON.stringify(p) });
-  const good = { image: 'data:image/jpeg;base64,/9j/AAAA', mode: 'tray', expected_pallet: 7, tubers: 25, caliber_mm: [55, 80], profile: 'Магнит' };
-  const res = await handle(req(good));
-  const out = await res.json();
+const tuber = (x, y, o = {}) => ({ x, y, cropped: false, note: 'чисто', signs: [], class: 'standard', offsize: false, ...o });
+const potatoes = (n, o) => Array.from({ length: n }, (_, i) => tuber(10 + (i % 5) * 20, 10 + Math.floor(i / 5) * 15, o));
+const seen = o => ({ photo_ok: true, photo_issue: null, layout: 'one_layer', ruler: true, card: true, pallet_label: 7, tubers: potatoes(25), quarantine: { moth: false, bacterial_rot: false, frozen: false }, confidence: 0.7, explanation: 'Чисто.', ...o });
+const TRAY = { mode: 'tray', tubers: 25 };
+const potatoFiles = { system: readFileSync('prompts/potato-system.md', 'utf8'), schema: JSON.parse(readFileSync('prompts/potato-schema.json', 'utf8')) };
+const potatoReq = p => new Request('http://relay/inspect-potato', { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN }, body: JSON.stringify(p) });
+const trayBody = { image: 'data:image/jpeg;base64,/9j/AAAA', mode: 'tray', expected_pallet: 7, tubers: 25, caliber_mm: [55, 80], profile: 'Магнит' };
+
+test('potato route: own prompt and schema, page fields kept, declared count hidden from the model, bad answer retried', async () => {
+  const good = seen({ tubers: [...potatoes(22), tuber(50, 80, { signs: ['парша'], class: 'nonstd' }), tuber(70, 80, { signs: ['парша', 'ростки'], class: 'nonstd' }), tuber(90, 80, { signs: ['гниль'], class: 'defect' })] });
+  validate(good, potatoFiles.schema);
+  const calls = [], replies = [anthropicReply({ ...good, tubers: [] }), anthropicReply(good)];
+  const handle = createRelay({ env, system, schema, potato: potatoFiles, log: quiet, fetchImpl: async (url, init) => { calls.push(JSON.parse(init.body)); return replies.shift(); } });
+  const res = await handle(potatoReq(trayBody));
+  const { result } = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(out.result.pallet_label, 7);
   assert.equal(calls.length, 2);
   assert.match(calls[0].system, /картофель/);
-  assert.equal((await handle(req({ ...good, mode: 'x' }))).status, 400);
+  const sent = JSON.parse(calls[0].messages[0].content[1].text);
+  assert.deepEqual(sent, { mode: 'tray', caliber_mm: [55, 80], profile: 'Магнит' });
+  for (const k of ['photo_ok', 'photo_issue', 'confidence', 'tubers_visible', 'standard', 'nonstd', 'defect', 'offsize', 'pallet_label', 'quarantine', 'defects', 'explanation']) assert.ok(k in result, k);
+  assert.deepEqual([result.tubers_visible, result.standard, result.nonstd, result.defect, result.pallet_label], [25, 22, 2, 1, 7]);
+  assert.deepEqual(result.defects, [{ type: 'парша', count: 2 }, { type: 'ростки', count: 1 }, { type: 'гниль', count: 1 }]);
+  assert.deepEqual(result.shot, { layout: 'one_layer', whole: 25, cropped: 0, declared: 25, ruler: true, card: true });
+  assert.equal((await handle(potatoReq({ ...trayBody, mode: 'x' }))).status, 400);
   const noPotato = createRelay({ env, system, schema, log: quiet, fetchImpl: async () => { throw new Error('no call'); } });
-  assert.equal((await noPotato(req(good))).status, 404);
+  assert.equal((await noPotato(potatoReq(trayBody))).status, 404);
+});
+
+test('potato tray: a pile, cropped tubers or a wrong count ask for a new photo instead of numbers', () => {
+  const zero = r => assert.deepEqual([r.photo_ok, r.tubers_visible, r.standard, r.nonstd, r.defect, r.defects.length], [false, 0, 0, 0, 0, 0]);
+  const pile = finishPotato(seen({ layout: 'pile', tubers: [...potatoes(15), ...potatoes(11, { cropped: true })] }), TRAY);
+  zero(pile); assert.match(pile.photo_issue, /в один слой/); assert.match(pile.photo_issue, /обрезана/);
+  const cut = finishPotato(seen({ tubers: [...potatoes(22), ...potatoes(3, { cropped: true })] }), TRAY);
+  zero(cut); assert.match(cut.photo_issue, /обрезал 3 клубня/);
+  const few = finishPotato(seen({ tubers: potatoes(21) }), TRAY);
+  zero(few); assert.match(few.photo_issue, /21 клубень, а указано 25/);
+  zero(finishPotato(seen({ tubers: [tuber(50, 50, { cropped: true })] }), { mode: 'tray', tubers: 1 }));
+  const blurred = finishPotato(seen({ photo_ok: false, photo_issue: 'Снимок размыт.', tubers: [] }), TRAY);
+  zero(blurred); assert.equal(blurred.photo_issue, 'Снимок размыт.');
+  for (const r of [pile, cut, few]) assert.ok([...r.photo_issue].length <= 120, r.photo_issue);
+});
+
+test('potato tray: a small difference keeps the numbers, cropped tubers are not counted, the person is warned', () => {
+  const r = finishPotato(seen({ confidence: 0.9, tubers: [...potatoes(24), tuber(99, 50, { cropped: true, signs: ['гниль'], class: 'defect' })] }), TRAY);
+  assert.deepEqual([r.photo_ok, r.tubers_visible, r.defect, r.shot.cropped, r.confidence], [true, 24, 0, 1, 0.5]);
+  assert.match(r.explanation, /^Насчитано 24, а указано 25/);
+  const noRuler = finishPotato(seen({ ruler: false, tubers: potatoes(25, { offsize: true }) }), TRAY);
+  assert.deepEqual([noRuler.photo_ok, noRuler.offsize, noRuler.shot.ruler], [true, 0, false]);
+});
+
+test('potato slice: two halves of one cut tuber are one tuber of the worst class', () => {
+  const halves = [tuber(30, 50), tuber(70, 50, { signs: ['синяк, пятно'], class: 'defect', cropped: true })];
+  const r = finishPotato(seen({ ruler: false, card: false, pallet_label: null, tubers: halves }), { mode: 'slice', tubers: 1 });
+  assert.deepEqual([r.photo_ok, r.tubers_visible, r.standard, r.nonstd, r.defect], [true, 1, 0, 0, 1]);
+  assert.deepEqual(r.defects, [{ type: 'синяк, пятно', count: 1 }]);
+  assert.equal(finishPotato(seen({ tubers: potatoes(10) }), { mode: 'slice', tubers: 10 }).tubers_visible, 10);
+});
+
+test('potato tray: DeepSeek thinking is off only for trays, and a body that never ends is a timeout', async () => {
+  const deep = { ...env, PROVIDER: 'openai', API_BASE: 'https://api.deepseek.com', EFFORT: 'low' };
+  assert.equal(readConfig({ ...deep, TRAY_EFFORT: 'high' }).trayEffort, 'high');
+  assert.equal(readConfig({ ...env, EFFORT: 'low' }).trayEffort, 'low');
+  const efforts = [];
+  const handle = createRelay({ env: deep, system, schema, potato: potatoFiles, log: quiet, fetchImpl: async (url, init) => { const b = JSON.parse(init.body); efforts.push(b.reasoning_effort); return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(seen({ tubers: potatoes(efforts.length === 1 ? 25 : 1) })) } }] })); } });
+  assert.equal((await handle(potatoReq(trayBody))).status, 200);
+  assert.equal((await handle(potatoReq({ ...trayBody, mode: 'slice', tubers: 1, expected_pallet: null }))).status, 200);
+  assert.deepEqual(efforts, ['none', 'low']);
+  const stuck = createRelay({ env: { ...deep, MODEL_TIMEOUT_MS: '30' }, system, schema, potato: potatoFiles, log: quiet, fetchImpl: async (url, init) => ({ ok: true, status: 200, json: () => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError')))) }) });
+  const res = await stuck(potatoReq(trayBody));
+  assert.deepEqual([res.status, (await res.json()).error], [504, 'timeout']);
 });

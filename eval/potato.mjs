@@ -1,11 +1,35 @@
 // Exam for the potato prompt on the Diamant dataset (CC BY 4.0, data.mendeley.com/datasets/4vty9rz7zw).
 // Each Diamant photo is one tuber with defect masks in YOLO format: 0 scab, 1 rot, 2 greening, 3 mechanical.
 // Usage: node eval/potato.mjs <diamant>/defect_dataset test 20 [relay=http://127.0.0.1:8799]
+// Trays: node eval/potato.mjs --trays <folder> 3 [relay]. The folder holds JPEG photos as the page sends them (900 px) and truth.json:
+//   {"photo-name": {"n": 25 or null, "retake": true or false, "mode": "tray" or "slice", "declared": 25}}
 // The relay must run locally: node --env-file=relay/.env relay/server.mjs
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+
+if (process.argv[2] === '--trays') { await trays(...process.argv.slice(3)); process.exit(0); }
+// Answers vary, so every photo is asked several times: is the count right, and is a bad photo sent back.
+async function trays(dir, runs = '3', relay = 'http://127.0.0.1:8799') {
+  const truth = JSON.parse(readFileSync(join(dir, 'truth.json'), 'utf8')), rows = [];
+  const jobs = Object.keys(truth).flatMap(name => Array.from({ length: Number(runs) }, () => name));
+  await Promise.all(Array.from({ length: Number(process.env.CONC || 4) }, async () => {
+    while (jobs.length) {
+      const name = jobs.shift(), t = truth[name], mode = t.mode || 'tray', t0 = Date.now();
+      const image = 'data:image/jpeg;base64,' + readFileSync(join(dir, name + '.jpg')).toString('base64');
+      const res = await fetch(relay + '/inspect-potato', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:8000' }, body: JSON.stringify({ image, mode, expected_pallet: null, tubers: t.declared, caliber_mm: [55, 80], profile: 'Магнит' }) });
+      const out = await res.json().catch(() => ({})), r = out.result;
+      rows.push({ name, right: !!r && (t.retake ? !r.photo_ok : r.photo_ok && r.tubers_visible === t.n), ms: Date.now() - t0, error: r ? null : out.error, result: r || null });
+    }
+  }));
+  for (const name of Object.keys(truth)) {
+    const mine = rows.filter(r => r.name === name);
+    console.log(name.padEnd(18), 'надо:', truth[name].retake ? 'переснять' : String(truth[name].n), '| верно', mine.filter(r => r.right).length, 'из', mine.length, '|', mine.map(r => !r.result ? 'нет ответа' : r.result.photo_ok ? r.result.tubers_visible : 'переснять').join(', '), '| среднее', (mine.reduce((a, r) => a + r.ms, 0) / mine.length / 1000).toFixed(1), 'с');
+  }
+  if (!existsSync(join('eval', 'results'))) mkdirSync(join('eval', 'results'), { recursive: true });
+  writeFileSync(join('eval', 'results', 'potato-trays-' + Date.now() + '.json'), JSON.stringify(rows, null, 1));
+}
 
 const [root, split = 'test', count = '20', relay = 'http://127.0.0.1:8799'] = process.argv.slice(2);
 const TYPES = { 0: 'парша', 1: 'гниль', 2: 'позеленение', 3: 'механика' };
@@ -45,7 +69,8 @@ function tiles(name) {
   execFileSync('python3', ['-c', CUT, join(root, 'images', split, name), base], { stdio: 'ignore', cwd: tmp });
   return [0, 1, 2, 3].map(i => 'data:image/jpeg;base64,' + readFileSync(base + '-' + i + '.jpg').toString('base64'));
 }
-async function ask(image, mode = 'tray') {
+// One tuber fills the whole Diamant photo, so it is asked as a close-up: in tray mode the relay would call it cropped.
+async function ask(image, mode = 'close') {
   const res = await fetch(relay + '/inspect-potato', {
     method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:8000' },
     body: JSON.stringify({ image, mode, expected_pallet: null, tubers: 1, caliber_mm: [55, 80], profile: 'Магнит' })
