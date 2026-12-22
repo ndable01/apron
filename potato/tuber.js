@@ -172,16 +172,47 @@
   }
   function verdict(p, lim) { return !lim.reliable ? 'unsure' : p > lim.high ? 'rot' : p >= lim.low ? 'unsure' : 'clear'; }
 
-  var session = null;
+  var session = null, STORE = 'apron-potato-model', FILES = { js: 'ort.wasm.min.js', mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm', model: 'tuber-v2h.onnx' };
   function script(src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('load')); }; document.head.appendChild(s); }); }
+  // One download that gives up when nothing arrives for 15 seconds, so a hung connection does not wait forever.
+  async function pull(url) {
+    var stop = new AbortController(), timer, parts = [], tick = function () { clearTimeout(timer); timer = setTimeout(function () { stop.abort(); }, 15000); };
+    tick();
+    try {
+      var r = await fetch(url, { signal: stop.signal }), reader, step;
+      if (!r.ok) throw new Error('load ' + r.status);
+      reader = r.body.getReader();
+      while (!(step = await reader.read()).done) { parts.push(step.value); tick(); }
+      return await new Blob(parts).arrayBuffer();
+    } finally { clearTimeout(timer); }
+  }
+  // Keeps the files on the device: after the first visit the check does not depend on the connection.
+  async function file(url) {
+    var store = null, kept, data;
+    try { store = await caches.open(STORE); kept = await store.match(url); } catch (e) { store = null; }
+    if (kept) return kept.arrayBuffer();
+    for (var i = 0; ; i++) {
+      try { data = await pull(url); break; } catch (e) { if (i === 2) throw e; await new Promise(function (ok) { setTimeout(ok, 700 * (i + 1)); }); }
+    }
+    if (store) try { await store.put(url, new Response(data)); } catch (e) { /* No room: the next visit downloads again. */ }
+    return data;
+  }
+  async function tidy(urls) {
+    try { var store = await caches.open(STORE), keys = await store.keys(); keys.forEach(function (k) { if (urls.indexOf(k.url) < 0) store.delete(k); }); } catch (e) { /* Nothing to tidy. */ }
+  }
   function prepare() {
     if (session) return session;
     session = (async function () {
-      var base = new URL('tuber/', document.baseURI).href;
-      if (!window.ort) await script(base + 'ort.wasm.min.js');
+      var names = Object.keys(FILES), urls = names.map(function (k) { return new URL('tuber/' + FILES[k], document.baseURI).href; });
+      // The engine cannot start twice, so it is given only complete files.
+      var got = {}, list = await Promise.all(urls.map(file)); names.forEach(function (k, i) { got[k] = list[i]; });
+      var link = function (data) { return URL.createObjectURL(new Blob([data], { type: 'text/javascript' })); };
+      if (!window.ort) await script(link(got.js));
       // GitHub Pages sends no isolation headers, so threads are unavailable there.
-      window.ort.env.wasm.numThreads = 1; window.ort.env.wasm.wasmPaths = base;
-      return window.ort.InferenceSession.create(base + 'tuber-v2h.onnx', { executionProviders: ['wasm'] });
+      window.ort.env.wasm.numThreads = 1; window.ort.env.wasm.wasmBinary = got.wasm; window.ort.env.wasm.wasmPaths = { mjs: link(got.mjs) };
+      var ready = await window.ort.InferenceSession.create(new Uint8Array(got.model), { executionProviders: ['wasm'] });
+      tidy(urls);
+      return ready;
     })();
     session.catch(function () { session = null; });
     return session;
