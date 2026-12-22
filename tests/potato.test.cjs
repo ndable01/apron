@@ -5,9 +5,9 @@ const Calc = require('../potato/calc.js');
 
 function seq(values) { let i = 0; return () => values[i++ % values.length]; }
 function state(points, extra = {}) {
-  const batch = { profile: 'magnit', pallets: 20, tempC: 5, ...extra.batch };
+  const batch = { profile: 'magnit', pallets: 20, tempC: 5, tempSrc: 'sensor', ...extra.batch };
   const s = Calc.emptyState(batch, seq([0.1, 0.5, 0.9, 0.3]));
-  points.forEach((p, i) => { s.points[s.plan[i].n] = { tubers: 25, manual: false, ...p }; });
+  points.forEach((p, i) => { const n = s.plan[i]; s.points[n.n] = { tubers: 25, hasPhoto: true, fresh: true, kgSrc: 'sensor', model: { d: 0, n: 0, ok: true, l: n.p, q: [] }, ...p }; });
   if (extra.slice) s.slice = { types: [], ...extra.slice };
   if (extra.flags) s.flags = extra.flags;
   return s;
@@ -77,4 +77,63 @@ test('example batch: yellow because of the slice, one point left', () => {
   assert.equal(r.complete, false);
   assert.equal(r.light, 'yellow');
   assert.match(r.reason, /брак 2,9 %/);
+});
+
+test('good figures without proof stay yellow', () => {
+  const pts = Array.from({ length: 10 }, () => ({ kg: 4.5 }));
+  assert.equal(Calc.evaluate(state(pts)).light, 'green');
+  for (const gap of [{ kgSrc: 'manual' }, { hasPhoto: false }, { model: null }, { fresh: false }, { dup: true }]) {
+    const s = state(pts); Object.assign(s.points[s.plan[0].n], gap);
+    const r = Calc.evaluate(s);
+    assert.deepEqual([r.light, r.quality, r.proof.proved, r.proof.word], ['yellow', 'green', 9, 1], JSON.stringify(gap));
+  }
+  assert.equal(Calc.evaluate(state(pts, { batch: { tempSrc: 'manual' } })).light, 'yellow');
+  assert.equal(Calc.evaluate(state(pts, { slice: { cut: 50, defect: 0, nonstd: 0 } })).light, 'yellow');
+});
+
+test('the model saw more than the supplier declared: a doubt, never green', () => {
+  const s = state(Array.from({ length: 10 }, () => ({ kg: 4.5 })));
+  s.points[s.plan[2].n].model.d = 2;
+  const r = Calc.evaluate(s);
+  assert.equal(r.light, 'yellow');
+  assert.equal(r.proof.doubt, 1);
+  assert.match(r.proof.points[2].gaps[0], /модель видит брак: 2/);
+  s.points[s.plan[3].n].model.q = ['frozen'];
+  assert.ok(Calc.evaluate(s).flags.some(f => /подмороженные/.test(f.text) && !f.red));
+});
+
+test('unproved figures never soften a red light', () => {
+  const s = state(Array.from({ length: 10 }, () => ({ kg: 5, defectKg: 1, defectCount: 5, kgSrc: 'manual' })));
+  assert.equal(Calc.evaluate(s).light, 'red');
+});
+
+test('one cut tuber is a sign, not a share of the truck', () => {
+  const pts = Array.from({ length: 10 }, () => ({ kg: 4.5 })), ok = { hasPhoto: true, fresh: true };
+  const cut = (defect, model) => Calc.evaluate(state(pts, { slice: { cut: 1, defect, nonstd: 0, ...ok, model: { d: model, n: 0, ok: true, l: null, q: [] } } }));
+  const clean = cut(0, 0);
+  assert.deepEqual([clean.light, clean.complete, clean.shares.defect], ['green', true, 0]);
+  const bad = cut(1, 1);
+  assert.deepEqual([bad.light, bad.shares.defect], ['yellow', 0]);
+  assert.match(bad.reason, /на срезе брак/);
+  assert.equal(cut(1, 2).proof.slice.state, 'proved');   // two halves of the same tuber
+  assert.equal(cut(0, 1).proof.slice.state, 'doubt');
+});
+
+test('a stop factor gives its reason even before anything is weighed', () => {
+  const r = Calc.evaluate(state([], { flags: { moth: true, bacterial: false, frozen: false } }));
+  assert.equal(r.light, 'red'); assert.equal(r.shares, null); assert.match(r.reason, /моль/);
+});
+
+test('a tray from another pallet is not a counted point', () => {
+  assert.equal(Calc.pointCounted({ kg: 4.5, labelPallet: 7 }, 3), false);
+  assert.equal(Calc.pointCounted({ kg: 4.5, labelPallet: 3 }, 3), true);
+  assert.equal(Calc.pointCounted({ kg: 0 }, 3), false);
+});
+
+test('the demo story: point 10 turns the example red by weighing', () => {
+  const s = Calc.example(), last = s.plan[9];
+  assert.deepEqual([Calc.evaluate(s).light, Calc.evaluate(s).shares.defect], ['yellow', 2.9]);
+  s.points[last.n] = { kg: 4.5, tubers: 25, defectKg: 0.8, defectCount: 5, kgSrc: 'manual' };
+  const r = Calc.evaluate(s);
+  assert.deepEqual([r.light, r.shares.defect, r.done, r.complete], ['red', 4.4, 10, true]);
 });
