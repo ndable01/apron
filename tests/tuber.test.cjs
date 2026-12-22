@@ -38,3 +38,11 @@ test('variety on which healthy tubers look rotten switches the hint off', () => 
   assert.equal(lim.reliable, false);
   assert.equal(T.verdict(0.99, lim), 'unsure');
 });
+
+test('the model sees two blurred copies: flat skin keeps its colour, fine grain fades', () => {
+  const flat = T.cutout(photo(400, 300, oval(200, 150, 90, 60)), 400, 300).data, grain = Float32Array.from(flat);
+  for (let y = 200; y < 248; y++) for (let x = 200; x < 248; x++) for (let c = 0; c < 3; c++) grain[(y * 448 + x) * 3 + c] += (x + y) % 2 ? 30 : -30;
+  const [a, b] = T.views(flat), at = (d) => d[(224 * 448 + 224) * 3];
+  assert.deepEqual([at(a), at(b), a[0]], [150, 150, 0]);
+  T.views(grain).forEach(d => assert.ok(Math.abs(at(d) - 150) <= 3));
+});

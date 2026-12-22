@@ -219,7 +219,7 @@
     clear: ['green', 'Признаков гнили не видно', 'Это подсказка только про гниль и только по видимой стороне. Переверните клубень и проверьте ещё раз.']
   };
   var SAID = { rot: 'гниль', fine: 'гнили нет' };
-  var EXAMPLES = ['zdorovyy-1', 'gnil-legkaya', 'ne-uverena-2', 'gnil-srednyaya', 'zdorovyy-2', 'ne-uverena-1'];
+  var EXAMPLES = ['zdorovyy-1', 'gnil-legkaya', 'ne-uverena', 'gnil-srednyaya', 'zdorovyy-2', 'zdorovyy-gryaznyy'];
   function exampleRow() {
     return '<section class="card"><h2 class="h2">Нет картошки под рукой?</h2><p class="small muted">Нажмите на фото: модель проверит его по-настоящему.</p><div class="p-examples">' + EXAMPLES.map(function (n, i) { return '<button type="button" data-example="' + n + '"><img src="examples/' + n + '.jpg" alt="Пример ' + (i + 1) + '" loading="lazy"></button>'; }).join('') + '</div>' +
       '<p class="small muted">Фото: <a class="text-link" href="https://data.mendeley.com/datasets/rgn2d2jb7f" target="_blank" rel="noopener">открытый датасет</a>, CC BY 4.0, поля обрезаны.</p></section>';

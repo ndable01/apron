@@ -9,7 +9,7 @@
   'use strict';
   var SIZE = 448, WORK = 256, ROT = 1;
   // Below LOW: no suspicion. From HIGH: looks like rot. Between: not sure. See eval/potato_tuber_app.py.
-  var LOW = 0.3, HIGH = 0.8, SAMPLE = 40, UNRELIABLE = 0.9;
+  var LOW = 0.4, HIGH = 0.8, SAMPLE = 40, UNRELIABLE = 0.9;
 
   // Area average for shrinking, bilinear for enlarging: the same resampling as in training.
   function resize(src, w, h, ch, W, H) {
@@ -140,6 +140,27 @@
     return { ok: true, data: data, share: share, solid: solid };
   }
 
+  // Fine skin grain (netted skin, lenticels, camera sharpening) used to pass for rot, so the model sees
+  // the tuber slightly blurred, twice, and the answers are averaged. See eval/potato_tuber_app.py.
+  var BLUR = [0.8, 1.2];
+  function blur(src, sigma) {
+    var R = (Math.round(sigma * 6 + 1) | 1) >> 1, k = [], sum = 0, i, x, y, c, j;
+    for (i = -R; i <= R; i++) { var g = Math.exp(-i * i / (2 * sigma * sigma)); k.push(g); sum += g; }
+    k = k.map(function (v) { return v / sum; });
+    var tmp = new Float32Array(src.length), out = new Float32Array(src.length);
+    // The tuber sits at least 8 px from the border on black, so whatever lies outside counts as black.
+    for (y = 0; y < SIZE; y++) for (x = 0; x < SIZE; x++) for (c = 0; c < 3; c++) {
+      var v = 0; for (j = -R; j <= R; j++) if (x + j >= 0 && x + j < SIZE) v += src[(y * SIZE + x + j) * 3 + c] * k[j + R];
+      tmp[(y * SIZE + x) * 3 + c] = v;
+    }
+    for (y = 0; y < SIZE; y++) for (x = 0; x < SIZE; x++) for (c = 0; c < 3; c++) {
+      var u = 0; for (j = -R; j <= R; j++) if (y + j >= 0 && y + j < SIZE) u += tmp[((y + j) * SIZE + x) * 3 + c] * k[j + R];
+      out[(y * SIZE + x) * 3 + c] = Math.round(u);
+    }
+    return out;
+  }
+  function views(data) { return BLUR.map(function (sigma) { return blur(data, sigma); }); }
+
   // healthy: model scores of tubers the supplier called healthy in this batch.
   // 95 % of them must stay below the "rot" line. If even healthy ones score high, the hint is useless for this variety.
   function limits(healthy) {
@@ -168,8 +189,9 @@
   async function check(canvas) {
     var img = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height), c = cutout(img.data, canvas.width, canvas.height);
     if (!c.ok) return c;
-    var s = await prepare(), res = await s.run({ photo: new window.ort.Tensor('float32', c.data, [1, SIZE, SIZE, 3]) });
-    return { ok: true, p: res.p.data[ROT], data: c.data };
+    var s = await prepare(), list = views(c.data), sum = 0;
+    for (var i = 0; i < list.length; i++) sum += (await s.run({ photo: new window.ort.Tensor('float32', list[i], [1, SIZE, SIZE, 3]) })).p.data[ROT];
+    return { ok: true, p: sum / list.length, data: c.data };
   }
-  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, limits: limits, verdict: verdict, prepare: prepare, check: check };
+  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, views: views, limits: limits, verdict: verdict, prepare: prepare, check: check };
 });

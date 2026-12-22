@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parent.parent; WORK.mkdir(parents=True, exist_ok
 JS = """
 const fs=require('fs'),T=require(process.argv[1]);const list=JSON.parse(fs.readFileSync(process.argv[2]));
 for(const x of list){const b=fs.readFileSync(x.raw),r=T.cutout(new Uint8ClampedArray(b.buffer,b.byteOffset,b.length),x.w,x.h);
-x.ok=r.ok;x.issue=r.issue;if(r.ok)fs.writeFileSync(x.raw,Buffer.from(Uint8Array.from(r.data)));}
+x.ok=r.ok;x.issue=r.issue;if(r.ok)fs.writeFileSync(x.raw,Buffer.concat(T.views(r.data).map(v=>Buffer.from(Uint8Array.from(v)))));}
 fs.writeFileSync(process.argv[2],JSON.stringify(list));
 """
 
@@ -36,11 +36,13 @@ def run(i):
     f = WORK / f'list{i}.json'; f.write_text(json.dumps(parts[i]))
     subprocess.run(['node', '-e', JS, str(REPO / 'potato/tuber.js'), str(f)], check=True); return json.loads(f.read_text())
 with ThreadPoolExecutor(8) as ex: rows = [x for part in ex.map(run, range(8)) for x in part]
-s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v2h.onnx'))
-for x in rows:
-    if x['ok']: x['p'] = [float(v) for v in s.run(None, {'photo': np.fromfile(x['raw'], np.uint8).reshape(1, 448, 448, 3).astype(np.float32)})[0][0]]
+opt = ort.SessionOptions(); opt.intra_op_num_threads = 2
+s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v2h.onnx'), opt)
+def score(x):
+    if x['ok']: x['p'] = np.mean([s.run(None, {'photo': v[None].astype(np.float32)})[0][0] for v in np.fromfile(x['raw'], np.uint8).reshape(-1, 448, 448, 3)], 0).tolist()
     Path(x['raw']).unlink()
+with ThreadPoolExecutor(5) as ex: list(ex.map(score, rows))
 (WORK / f'{VAR}.json').write_text(json.dumps(rows, ensure_ascii=False))
 for c in sorted({x['cond'] for x in rows}):
     r = [x for x in rows if x['cond'] == c]; p = np.array([x['p'][1] for x in r if x['ok']])
-    print(c.ljust(18), len(r), 'не вырезал', len(r) - len(p), '| гниль ≥0.8', (p >= .8).sum(), '| не уверена', ((p >= .3) & (p < .8)).sum(), '| нет подозрений', (p < .3).sum(), '| ≥0.5', (p >= .5).sum())
+    print(c.ljust(18), len(r), 'не вырезал', len(r) - len(p), '| гниль ≥0.8', (p >= .8).sum(), '| не уверена', ((p >= .4) & (p < .8)).sum(), '| нет подозрений', (p < .4).sum(), '| ≥0.5', (p >= .5).sum())
