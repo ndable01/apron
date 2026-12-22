@@ -23,7 +23,14 @@ test('messages come back in order, and a cursor returns only the new ones', () =
   assert.deepEqual((await poll()).map(m => m.id), [a.id, b.id]);
   assert.deepEqual((await poll(a.id)).map(m => JSON.parse(m.message).d), ['Перебрать']);
   assert.deepEqual(await poll(b.id), []);
-  assert.equal((await poll('unknown')).length, 2);
+  // A cursor from before a restart: the page is told so, and still gets everything there is.
+  assert.deepEqual((await poll('unknown')).map(m => m.event), ['empty', 'message', 'message']);
+}));
+
+test('a period returns only recent messages', () => withRooms(async ({ poll, say, clock }) => {
+  await say({ n: 1 }); clock.t += 3 * 3600_000; await say({ n: 2 });
+  assert.deepEqual((await poll('2h')).map(m => JSON.parse(m.message).n), [2]);
+  assert.equal((await poll('4h')).length, 2);
 }));
 
 test('one batch never sees another', () => withRooms(async ({ poll, say }) => {
@@ -73,6 +80,14 @@ test('memory is bounded: the quietest batch goes first, long batches lose their 
   assert.deepEqual(await poll(), [{ event: 'empty' }]);
   assert.equal((await poll('all', '/apron-third333')).length, 1);
 }, { perRoom: 3, total: 150 }));
+
+test('one long batch gives up its own oldest messages, not itself or the others', () => withRooms(async ({ poll, say }) => {
+  await say({ n: 'other' }, '/apron-second22');
+  for (let i = 0; i < 6; i++) await say({ i, pad: 'x'.repeat(40) });
+  const left = (await poll()).map(m => JSON.parse(m.message).i);
+  assert.equal(left.at(-1), 5); assert.ok(left.length >= 1 && left.length < 6);
+  assert.equal((await poll('all', '/apron-second22')).length, 1);
+}, { roomBytes: 130 }));
 
 test('too many writes from one address are slowed down', () => withRooms(async ({ call, clock }) => {
   const write = async () => (await call(ROOM, { method: 'POST', body: '{}' })).status;

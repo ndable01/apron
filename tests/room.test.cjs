@@ -47,9 +47,10 @@ test('room and role come only from the link, CONFIG.room is a flagged fallback',
   assert.match(Room.newCode(), /^apron-[a-z2-9]{8}$/);
 });
 
-test('sync server: ntfy on the web, the page itself on a local network', () => {
-  const config = { sync: { server: 'https://ntfy.sh/' } };
-  assert.equal(Room.syncServer({ protocol: 'https:', hostname: 'ndable01.github.io', origin: 'https://ndable01.github.io' }, false, config), 'https://ntfy.sh');
+test('sync server: our own on the web, the page itself on a local network', () => {
+  const config = { sync: { server: 'https://rooms.example/' } };
+  assert.equal(Room.syncServer({ protocol: 'https:', hostname: 'ndable01.github.io', origin: 'https://ndable01.github.io' }, false, config), 'https://rooms.example');
+  assert.match(Core.CONFIG.sync.server, /^https:\/\/apron-rooms-/);
   assert.equal(Room.syncServer({ protocol: 'http:', hostname: '192.168.1.20', origin: 'http://192.168.1.20:8080' }, false, config), 'http://192.168.1.20:8080');
   assert.equal(Room.syncServer({ protocol: 'http:', hostname: 'localhost', origin: 'http://localhost:8080' }, false, config), 'http://localhost:8080');
   assert.equal(Room.syncServer({ protocol: 'https:', hostname: 'x.example', origin: 'https://x.example' }, true, config), 'https://x.example');

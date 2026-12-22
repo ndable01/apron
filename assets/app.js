@@ -393,7 +393,7 @@
     return null;
   }
   function within(promise, ms) { return Promise.race([promise, new Promise(function (resolve) { setTimeout(function () { resolve(null); }, ms); })]); }
-  // The photo goes as an ntfy attachment (started while the model is still looking); the event carries its link.
+  // The photo goes to the server as a file (started while the model is still looking); the event carries its link.
   async function publishFruit(f, onlyWithPhoto) {
     if (!sync) return;
     var url = f.photoUrl || null;
@@ -415,6 +415,23 @@
       retrying.add(f.id); publishFruit(f, true).finally(function () { if (!f.photoUrl) retrying.delete(f.id); });
     });
   }
+  // The server keeps rooms in memory. After its restart every device sends its own part again: the supplier the marks
+  // with photos and the chosen box, the distribution centre its decision (later, so that new screens get the marks first).
+  var restoring = false;
+  async function restoreRoom() {
+    if (restoring) return;
+    restoring = true;
+    try {
+      if (ROLE === 'supplier') {
+        for (var i = 0, list = S.fruits.slice(-20); i < list.length; i++) { if (list[i].photo) list[i].photoUrl = null; await publishFruit(list[i]); }
+        if (S.pending) publish('box', { n: S.pending.n, box: { p: S.pending.box.p, b: S.pending.box.b } });
+      } else if (ROLE === 'rc' && S.decision) {
+        await new Promise(function (resolve) { setTimeout(resolve, 6000); });
+        if (S.decision) sendDecision();
+      }
+    } finally { restoring = false; }
+  }
+  function sendDecision() { sync.publish({ t: 'decision', from: deviceId, ts: S.decision.ts, kind: S.decision.kind, pallets: Array.from(new Set(boxesWithFindings().map(function (b) { return b.p; }))).slice(0, 50) }); }
   function syncText() { return syncStatus === 'online' ? 'Связь есть' : syncStatus === 'offline' ? 'Нет связи, данные на этом устройстве' : 'Подключаемся'; }
   function renderSync() {
     $$('[data-sync]').forEach(function (n) { n.hidden = !ROLE; n.textContent = syncText(); n.classList.toggle('s-high', syncStatus === 'offline'); });
@@ -442,9 +459,10 @@
   function startSync() {
     if (!ROLE) return;
     var outbox = (S.room.outbox || []).map(Room.validateEvent).filter(Boolean);
+    var server = Room.syncServer(location, LINK.local, CONFIG);
     sync = Room.connect({
-      room: LINK.room, server: Room.syncServer(location, LINK.local, CONFIG), from: deviceId, cursor: S.room.cursor, catchUp: CONFIG.sync.catchUpSince, outbox: outbox,
-      onEvent: onRoomEvent,
+      room: LINK.room, server: server, stream: server === location.origin, pollMs: 1500, from: deviceId, cursor: S.room.cursor, catchUp: CONFIG.sync.catchUpSince, outbox: outbox,
+      onEvent: onRoomEvent, onEmpty: restoreRoom,
       onStatus: function (status) { syncStatus = status; renderSync(); if (status === 'online') retryPhotos(); },
       onCursor: function (cursor) { S.room.cursor = cursor; saveSoon(); },
       onOutbox: function (queue) { S.room.outbox = queue; saveSoon(); }
@@ -1083,7 +1101,7 @@
       lastPublishTs = Math.max(Date.now(), lastPublishTs + 1);
       S.decision = { kind: kind, ts: lastPublishTs }; event(decisionText(kind)); save(); renderRC(); $('#rc-decision').setAttribute('tabindex', '-1'); $('#rc-decision').focus({ preventScroll: true });
       if (sync) {
-        sync.publish({ t: 'decision', from: deviceId, ts: S.decision.ts, kind: kind, pallets: Array.from(new Set(boxesWithFindings().map(function (b) { return b.p; }))).slice(0, 50) });
+        sendDecision();
         toast(syncStatus === 'online' ? 'Решение отправлено поставщику' : 'Решение сохранено. Поставщик увидит его, когда вернётся связь.');
       } else toast('Решение сохранено. Поставщик видит ваш ответ.');
     }

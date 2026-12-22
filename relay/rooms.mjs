@@ -1,5 +1,5 @@
 // Exchange between a supplier and a distribution centre: one room per batch, kept in memory for 12 hours.
-// It speaks the part of the ntfy protocol the page uses. No API key here, so it runs apart from the photo relay.
+// It speaks the part of the ntfy protocol both pages (tomato and potato) use. No API key here, so it runs apart from the photo relay.
 // Memory is not shared between instances: run exactly one. If it restarts, the pages send their data again (event "empty").
 // Run: ALLOWED_ORIGINS=http://localhost:8000 node relay/rooms.mjs
 import http from 'node:http';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOM = /^apron-[a-z0-9-]{6,48}$/, NAME = /^[a-z0-9-]{1,40}\.jpg$/;
 const HOUR = 3600;
-export const LIMITS = { message: 64 * 1024, photo: 2 * 1024 * 1024, perRoom: 200, total: 150 * 1024 * 1024, ttl: 12 * HOUR, writes: 240, reads: 3000 };
+export const LIMITS = { message: 64 * 1024, photo: 2 * 1024 * 1024, perRoom: 600, roomBytes: 60 * 1024 * 1024, total: 150 * 1024 * 1024, ttl: 12 * HOUR, writes: 240, reads: 3000 };
 
 export function createRooms({ origins, now = () => Date.now(), limits = LIMITS }) {
   const allowedOrigins = String(origins || '').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
@@ -18,24 +18,36 @@ export function createRooms({ origins, now = () => Date.now(), limits = LIMITS }
   const sec = () => Math.floor(now() / 1000);
   const id = n => randomBytes(n).toString('hex');
 
-  function forget(m) { total -= m.size; if (m.file) files.delete(m.file); }
-  function drop(name) { rooms.get(name).list.forEach(forget); rooms.delete(name); }
+  function forget(room) { const m = room.list.shift(); total -= m.size; room.bytes -= m.size; if (m.file) files.delete(m.file); }
+  function drop(name) { const room = rooms.get(name); while (room.list.length) forget(room); rooms.delete(name); }
   function cleanup() {
     const t = sec();
     for (const [name, room] of rooms) {
-      while (room.list.length && room.list[0].out.expires <= t) forget(room.list.shift());
+      while (room.list.length && room.list[0].out.expires <= t) forget(room);
       if (!room.list.length) rooms.delete(name);
     }
   }
   // Map keeps insertion order, and every write moves its room to the end: the first one has been quiet the longest.
-  function makeSpace(size) { while (total + size > limits.total && rooms.size) drop(rooms.keys().next().value); }
   function add(name, out, size, file) {
-    cleanup(); makeSpace(size);
-    const room = rooms.get(name) || { list: [] };
+    cleanup();
+    const room = rooms.get(name) || { list: [], bytes: 0 };
     rooms.delete(name); rooms.set(name, room);
-    room.list.push({ out, size, file }); total += size;
-    while (room.list.length > limits.perRoom) forget(room.list.shift());
+    while (room.list.length && (room.list.length >= limits.perRoom || room.bytes + size > limits.roomBytes)) forget(room);
+    while (total + size > limits.total) {
+      const quiet = rooms.keys().next().value;
+      if (quiet !== name) drop(quiet); else if (room.list.length) forget(room); else break;
+    }
+    room.list.push({ out, size, file }); total += size; room.bytes += size;
     return out;
+  }
+  // "all", a period such as 2h, or the id of the last message seen. An id we do not know means the server has
+  // restarted since: the page is told ("empty") and gets everything there is.
+  function news(room, since) {
+    const all = room.list.map(m => m.out), period = /^(\d{1,4})([smhd])$/.exec(since || '');
+    if (!since || since === 'all') return all;
+    if (period) { const from = sec() - period[1] * { s: 1, m: 60, h: HOUR, d: 24 * HOUR }[period[2]]; return all.filter(m => m.time >= from); }
+    const i = all.findIndex(m => m.id === since);
+    return i < 0 ? [{ event: 'empty' }, ...all] : all.slice(i + 1);
   }
   function busy(ip, kind, max) {
     const minute = Math.floor(now() / 60_000), key = kind + ip, h = hits.get(key);
@@ -74,10 +86,8 @@ export function createRooms({ origins, now = () => Date.now(), limits = LIMITS }
         if (busy(ip, 'r', limits.reads)) return json(429, { ok: false, error: 'Слишком много запросов' });
         cleanup();
         const room = rooms.get(name);
-        let lines;
         // Nothing was ever sent here, or the server restarted: the page sends its data again.
-        if (!room) lines = [{ event: 'empty' }];
-        else { const all = room.list.map(m => m.out), i = all.findIndex(m => m.id === url.searchParams.get('since')); lines = i < 0 ? all : all.slice(i + 1); }
+        const lines = room ? news(room, url.searchParams.get('since')) : [{ event: 'empty' }];
         res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(lines.map(m => JSON.stringify(m) + '\n').join(''));
       }

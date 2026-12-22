@@ -5,7 +5,7 @@
   else root.ApronRoom = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
-  // One room = one ntfy topic. Every device publishes small JSON events and replays the others.
+  // One room = one topic on the sync server (relay/rooms.mjs or server/relay.js). Every device publishes small JSON events and replays the others.
   var ROOM_RE = /^[A-Za-z0-9_-]{4,64}$/;
   var ROLES = ['supplier', 'rc', 'hall'];
   var TYPES = ['box', 'shooting', 'fruit', 'state', 'decision', 'reset', 'wrongbox'];
@@ -58,7 +58,7 @@
   }
   function eventKey(e) { return e.from + ':' + e.ts + ':' + e.t; }
   function bytes(e) { var s = JSON.stringify(e); return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : unescape(encodeURIComponent(s)).length; }
-  // ntfy turns bodies over 4096 bytes into attachments, so events stay under 3500: explanation goes first, then the thumbnail.
+  // The offline server turns bodies over 4096 bytes into attachments, so events stay under 3500: explanation goes first, then the thumbnail.
   function fit(e) {
     var out = Object.assign({}, e);
     if (bytes(out) <= MAX_EVENT_BYTES) return out;
@@ -88,11 +88,12 @@
   }
   function roleLink(base, room, role, demo) { return base + '?role=' + role + '&room=' + encodeURIComponent(room) + (demo ? '&demo=1' : ''); }
 
-  // Browser transport: BroadcastChannel for windows on one laptop, ntfy (or the local server) for other devices.
+  // Browser transport: BroadcastChannel for windows on one laptop, the server for other devices.
+  // Only the offline server keeps a stream open. Ours is asked every pollMs: a stream there is paid for as long as it lasts.
   function connect(opts) {
     var base = opts.server + '/' + encodeURIComponent(opts.room);
     var cursor = opts.cursor || null, queue = (opts.outbox || []).slice(), seen = new Set(), seenIds = new Set();
-    var source = null, sseOpen = false, openTimer = null, pollTimer = null, reconnectTimer = null, flushTimer = null, flushing = false, closed = false;
+    var source = null, sseOpen = false, openTimer = null, pollTimer = null, reconnectTimer = null, flushTimer = null, flushing = false, polling = false, lost = false, closed = false;
     var status = 'connecting', lastSeen = 0;
     var channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('apron-room-' + opts.room) : null;
     function setStatus(next) { if (next !== status) { status = next; opts.onStatus(status); } }
@@ -104,6 +105,7 @@
       opts.onEvent(e);
     }
     function message(m) {
+      if (m && m.event === 'empty') lost = true;
       if (!m || m.event !== 'message' || typeof m.message !== 'string') return;
       if (typeof m.id === 'string') {
         if (seenIds.has(m.id)) return;
@@ -115,7 +117,7 @@
     }
     function since() { return encodeURIComponent(cursor || opts.catchUp); }
     function openStream() {
-      if (closed || typeof EventSource !== 'function') { startPolling(); return; }
+      if (closed || !opts.stream || typeof EventSource !== 'function') { startPolling(); return; }
       if (source) source.close();
       sseOpen = false; source = new EventSource(base + '/sse?since=' + since());
       clearTimeout(openTimer); openTimer = setTimeout(function () { if (!sseOpen) startPolling(); }, 3000);
@@ -128,15 +130,22 @@
       };
     }
     function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
-    function startPolling() { if (pollTimer || closed) return; poll(); pollTimer = setInterval(poll, 3000); }
+    function startPolling() { if (pollTimer || closed) return; poll(); pollTimer = setInterval(poll, opts.pollMs || 3000); }
     async function poll() {
       if (sseOpen) { stopPolling(); return; }
+      // A hidden page asks nothing and catches up when it is shown again.
+      if (polling || closed || (document.hidden && status !== 'connecting')) return;
+      polling = true;
       try {
         var res = await fetchWithTimeout(base + '/json?poll=1&since=' + since(), { cache: 'no-store' }, 5000);
         if (!res.ok) throw new Error('poll ' + res.status);
         (await res.text()).split('\n').forEach(function (line) { if (line.trim()) { try { message(JSON.parse(line)); } catch (error) { /* Skip. */ } } });
-        lastSeen = Date.now(); setStatus('online'); flush();
+        lastSeen = Date.now(); setStatus('online');
+        // The server does not remember this room: send our part again, after anything still waiting in the queue.
+        if (lost && !queue.length && opts.onEmpty) { lost = false; opts.onEmpty(); }
+        flush();
       } catch (error) { setStatus('offline'); }
+      finally { polling = false; }
     }
     function persist() { opts.onOutbox(queue.slice()); }
     async function flush() {
@@ -168,12 +177,14 @@
         return isPhotoURL(url) && url.indexOf(opts.server + '/') === 0 ? url : null;
       } catch (error) { return null; }
     }
+    function shown() { if (!document.hidden && pollTimer) poll(); }
     if (channel) channel.onmessage = function (ev) { deliver(ev.data); };
+    document.addEventListener('visibilitychange', shown);
     openStream(); flush();
     var watchdog = setInterval(function () { if (!sseOpen && !pollTimer) startPolling(); if (Date.now() - lastSeen > 70000 && sseOpen) { sseOpen = false; openStream(); } }, 5000);
     return {
       publish: publish, upload: upload, status: function () { return status; }, pending: function () { return queue.length; },
-      close: function () { closed = true; if (source) source.close(); stopPolling(); clearTimeout(openTimer); clearTimeout(reconnectTimer); clearTimeout(flushTimer); clearInterval(watchdog); if (channel) channel.close(); }
+      close: function () { closed = true; document.removeEventListener('visibilitychange', shown); if (source) source.close(); stopPolling(); clearTimeout(openTimer); clearTimeout(reconnectTimer); clearTimeout(flushTimer); clearInterval(watchdog); if (channel) channel.close(); }
     };
   }
   function fetchWithTimeout(url, init, ms) {

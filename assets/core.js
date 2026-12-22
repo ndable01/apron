@@ -22,8 +22,8 @@
     modelCard: { model: null, checked: null, agreed: null, p90: null },
     // The room comes only from the link (?room=). CONFIG.room is for a local check, the demo panel warns about it.
     room: '',
-    // Sync between phones: public ntfy.sh, or the page's own server in the offline router setup (server/relay.js).
-    sync: { server: 'https://ntfy.sh', catchUpSince: '2h' }
+    // Sync between phones: our own server (relay/rooms.mjs), or the page's own server in the offline router setup (server/relay.js).
+    sync: { server: 'https://apron-rooms-1085045494168.europe-west4.run.app', catchUpSince: '2h' }
   };
   var VERDICTS = ['good', 'offspec', 'defect'];
   var CRITERIA = ['целостность', 'гниль и плесень', 'повреждения', 'свежесть', 'форма', 'окраска и зрелость', 'чистота', 'калибр'];
@@ -200,6 +200,8 @@
     var r = s.room;
     if (e.t === 'box') {
       var again = r.box && r.box.n === e.n && (r.box.box.p !== e.box.p || r.box.box.b !== e.box.b);
+      // The same box sent again after a server restart is not news.
+      if (r.box && r.box.n === e.n && !again) return out;
       r.box = { n: e.n, box: e.box, ts: e.ts }; r.shooting = null; r.wrongbox = null;
       feed((again ? 'Apron выбрал заново: ' : 'Apron выбрал: ') + boxWords(e.box) + '. Плод ' + e.n + '.');
     } else if (e.t === 'shooting') {
