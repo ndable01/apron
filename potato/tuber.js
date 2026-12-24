@@ -91,7 +91,9 @@
 
   // SECOND: a loose object this large, against the tuber, is a second tuber. CUT: length of the outline lying on the frame,
   // against the tuber's size. WIDE: an outline that grows more than this has merged with the table or the background.
-  var SECOND = 0.35, CUT = 0.5, WIDE = 2.5;
+  // OTHER: above this the model's second answer says the object is not a potato at all (see eval/potato_gate.py).
+  // A badly rotten tuber looks little like a potato too, so an answer "rot" gives way only to a much stronger signal, OTHER_ROT.
+  var SECOND = 0.35, CUT = 0.5, WIDE = 2.5, OTHER = 2, OTHER_ROT = 6, NOT_POTATO = 'Не похоже на картофель. Снимите один клубень на белом листе.';
   // Colours no potato skin has: strong red (apple, tomato) or very strong yellow (lemon). c is Lab, 8 bit scale.
   function vivid(c) { var a = c[1] - 128, b = c[2] - 128, v = Math.hypot(a, b); return v > 60 || v > 50 && b < 1.2 * a; }
   // rgba: Uint8ClampedArray of the photo. Returns the model input or the reason to take the photo again.
@@ -125,7 +127,7 @@
     var skin = tone.map(median), shift = Math.hypot(skin[1] - med[1], skin[2] - med[2]), o = outline(f, w, h);
     if (o.share < 0.03) return { ok: false, issue: 'Клубень слишком мелкий на фото. Снимите ближе.' };
     if (o.share > 0.8 || o.touch > 0.15 * (w + h)) return { ok: false, issue: 'Клубень не помещается в кадр. Отойдите чуть дальше.' };
-    if (vivid(skin)) return { ok: false, issue: 'Не похоже на картофель. Снимите один клубень на белом листе.' };
+    if (vivid(skin)) return { ok: false, issue: NOT_POTATO };
     // The preference for the centre finds the tuber but trims its far end, sometimes together with the rot.
     // Look again without it: the whole object, and whatever else lies in the frame.
     var all = new Uint8Array(w * h), near = new Int32Array(w * h), things = [], own = null;
@@ -228,7 +230,9 @@
   // hold a shadow, so it never says "rot" on its own. The small term keeps scores of different photos apart.
   function settle(p, wide) { return wide < LOW ? p : Math.min(wide, HIGH - p / 100); }
 
-  var session = null, STORE = 'apron-potato-model', FILES = { js: 'ort.wasm.min.js', mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm', model: 'tuber-v3h.onnx' };
+  function alien(p, other) { return other > (p < HIGH ? OTHER : OTHER_ROT); }
+
+  var session = null, STORE = 'apron-potato-model', FILES = { js: 'ort.wasm.min.js', mjs: 'ort-wasm-simd-threaded.mjs', wasm: 'ort-wasm-simd-threaded.wasm', model: 'tuber-v4h.onnx' };
   function script(src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('load')); }; document.head.appendChild(s); }); }
   // One download that gives up when nothing arrives for 15 seconds, so a hung connection does not wait forever.
   async function pull(url) {
@@ -278,12 +282,16 @@
     if (!c.ok) return c;
     var s = await prepare();
     async function ask(data) {
-      var list = views(data), sum = 0;
-      for (var i = 0; i < list.length; i++) sum += (await s.run({ photo: new window.ort.Tensor('float32', list[i], [1, SIZE, SIZE, 3]) })).p.data[ROT];
-      return sum / list.length;
+      var list = views(data), rot = 0, other = 0;
+      for (var i = 0; i < list.length; i++) {
+        var out = await s.run({ photo: new window.ort.Tensor('float32', list[i], [1, SIZE, SIZE, 3]) });
+        rot += out.p.data[ROT] / list.length; other += out.other.data[0] / list.length;
+      }
+      return { rot: rot, other: other };
     }
-    var p = await ask(c.data);
-    return { ok: true, p: p < LOW && c.wide ? settle(p, await ask(c.wide)) : p, data: c.data };
+    var first = await ask(c.data), p = first.rot;
+    if (alien(p, first.other)) return { ok: false, issue: NOT_POTATO };
+    return { ok: true, p: p < LOW && c.wide ? settle(p, (await ask(c.wide)).rot) : p, data: c.data };
   }
-  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, views: views, limits: limits, verdict: verdict, settle: settle, prepare: prepare, check: check };
+  return { SIZE: SIZE, SAMPLE: SAMPLE, LOW: LOW, HIGH: HIGH, cutout: cutout, views: views, limits: limits, verdict: verdict, settle: settle, alien: alien, prepare: prepare, check: check };
 });

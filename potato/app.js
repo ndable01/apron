@@ -366,7 +366,7 @@
         : S.demo ? gallery + own : own + gallery) +
       (log.length ? '<section class="card p-wide"><div class="card-head"><h2 class="h2">Записано в отчёт</h2><span class="small muted">' + log.length + '</span></div><ul class="p-list">' + log.slice(-5).reverse().map(function (x) { return '<li>' + esc(HINT[x.v][1]) + '</li>'; }).join('') + '</ul></section>' : '') +
       '<details class="card p-wide p-tune"' + (tuneOpen ? ' open' : '') + '><summary>Ограничения модели</summary>' +
-      '<p class="small muted">Лучше всего модель работает на жёлтом картофеле. На красных сортах она часто ошибается. Паршу и ростки может принять за гниль, позеленение и внутренние дефекты не определяет. Яблоко, лимон и томат приложение не примет, но другой похожий предмет может. На рекомендацию по машине ответ не влияет: это отдельные клубни, а не проба.</p></details></section>';
+      '<p class="small muted">Лучше всего модель работает на жёлтом картофеле. На красных сортах она часто ошибается. Паршу и ростки может принять за гниль, позеленение и внутренние дефекты не определяет. Большинство посторонних предметов приложение не примет, но камень или яйцо может принять за клубень. На рекомендацию по машине ответ не влияет: это отдельные клубни, а не проба.</p></details></section>';
   }
   async function photoCanvas(file) {
     var url = URL.createObjectURL(file);

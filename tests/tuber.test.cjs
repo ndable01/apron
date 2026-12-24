@@ -86,3 +86,14 @@ test('a clean first look and a suspicious second one mean a manual check, never 
   assert.equal(T.verdict(T.settle(0, 0.99), lim), 'unsure');
   assert.notEqual(T.settle(0.1, 0.99), T.settle(0.11, 0.99));
 });
+
+test('an object unlike a potato is refused, but a rot answer is dropped only on a much stronger signal', () => {
+  assert.deepEqual([[0.1, 1.9], [0.1, 2.1], [0.6, 2.1], [0.95, 5], [0.95, 6.1]].map(([p, other]) => T.alien(p, other)), [false, true, true, false, true]);
+});
+
+test('the model file the app asks for is in the repository and answers both questions', () => {
+  const fs = require('node:fs'), path = require('node:path'), dir = path.join(__dirname, '../potato');
+  const name = fs.readFileSync(path.join(dir, 'tuber.js'), 'utf8').match(/model: '([^']+)'/)[1], model = fs.readFileSync(path.join(dir, 'tuber', name));
+  // A protobuf string is tag, length, text. "other" is the potato-or-not answer the app reads.
+  ['photo', 'other'].forEach(word => assert.ok(model.includes(Buffer.from([10, word.length, ...Buffer.from(word)])), word));
+});

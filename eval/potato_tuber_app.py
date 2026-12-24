@@ -1,6 +1,6 @@
 """Exam of exactly what the app does: potato/tuber.js cuts the tuber out of the raw photo, the .onnx file scores it.
 
-BARI_Alu_7_Diamant of Multi-view was left out of training of tuber-v3h.onnx completely.
+BARI_Alu_7_Diamant of Multi-view was left out of training of tuber-v4h.onnx completely.
 Usage: python eval/potato_tuber_app.py <data dir> <work dir> [variety=BARI_Alu_7_Diamant]
 """
 import json, subprocess, sys
@@ -37,13 +37,15 @@ def run(i):
     subprocess.run(['node', '-e', JS, str(REPO / 'potato/tuber.js'), str(f)], check=True); return json.loads(f.read_text())
 with ThreadPoolExecutor(8) as ex: rows = [x for part in ex.map(run, range(8)) for x in part]
 opt = ort.SessionOptions(); opt.intra_op_num_threads = 2
-s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v3h.onnx'), opt)
+s = ort.InferenceSession(str(REPO / 'potato/tuber/tuber-v4h.onnx'), opt)
 def score(x):
-    ask = lambda two: np.mean([s.run(None, {'photo': v[None].astype(np.float32)})[0][0] for v in two], 0).tolist()
+    def ask(two): r = [s.run(None, {'photo': v[None].astype(np.float32)}) for v in two]; return np.mean([q[0][0] for q in r], 0).tolist(), float(np.mean([q[1] for q in r]))
     if x['ok']:
-        v = np.fromfile(x['raw'], np.uint8).reshape(-1, 448, 448, 3); x['p'] = ask(v[:2])
+        v = np.fromfile(x['raw'], np.uint8).reshape(-1, 448, 448, 3); x['p'], x['other'] = ask(v[:2])
+        # Rotten tubers look little like potatoes: an answer "rot" is dropped only on a much stronger signal (alien in tuber.js).
+        if x['other'] > (2 if x['p'][1] < .8 else 6): x['ok'] = False; x['issue'] = 'Не похоже на картофель (модель)'
         # The second look of tuber.js (check, settle): a clean answer must hold for the whole outline too.
-        if x['p'][1] < .4 and x['wide']: x['first'] = x['p'][1]; q = ask(v[2:])[1]; x['p'][1] = x['first'] if q < .4 else min(q, .8 - x['first'] / 100)
+        if x['ok'] and x['p'][1] < .4 and x['wide']: x['first'] = x['p'][1]; q = ask(v[2:])[0][1]; x['p'][1] = x['first'] if q < .4 else min(q, .8 - x['first'] / 100)
     Path(x['raw']).unlink()
 with ThreadPoolExecutor(5) as ex: list(ex.map(score, rows))
 (WORK / f'{VAR}.json').write_text(json.dumps(rows, ensure_ascii=False))
